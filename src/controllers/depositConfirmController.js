@@ -8,6 +8,8 @@ export const depositConfirmController = async (req, res) => {
   const { userId, amount, transactionAccount } = req.body;
   const truncatedAmount = roundToTwoDecimals(amount);
 
+   
+
   if (!userId || !amount || !transactionAccount) {
     return res.status(400).json({
       statusCode: 400,
@@ -15,6 +17,10 @@ export const depositConfirmController = async (req, res) => {
       data: null,
     });
   }
+
+  if (truncatedAmount < 50) {
+      throw new Error("Deposit amount must be greater than or equal to 50");
+    }
 
   const client = await pool.connect();
 
@@ -67,9 +73,9 @@ export const depositConfirmController = async (req, res) => {
       track_id
     ]);
     // 5️⃣ Create or update wallet
-    if (truncatedAmount <= 0) {
-      throw new Error("Deposit amount must be greater than zero");
-    }
+   // if (truncatedAmount <= 0) {
+     // throw new Error("Deposit amount must be greater than zero");
+    //}
 
     if (walletResult.rows.length === 0) {
       // No wallet — create one
