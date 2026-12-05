@@ -88,7 +88,7 @@ export const loginUser = async (req, res) => {
     if (!userResult.rows.length) {
       return res.status(400).json({
         statusCode: 400,
-        message: 'User Not Found',
+        message: 'Invalid credentials',
         data: null
       });
     }
@@ -157,7 +157,9 @@ export const loginUser = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Login Error:', error);
+    if (process.env.NODE_ENV === 'development') {
+      console.error('Login Error:', error);
+    }
 
     return res.status(500).json({
       statusCode: 500,

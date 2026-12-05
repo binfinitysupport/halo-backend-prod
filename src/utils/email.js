@@ -10,9 +10,13 @@ export const sendMail = async ({ to, subject, html }) => {
 
   try {
     await sgMail.send(msg);
-    console.log(`✅ Email sent successfully to ${to}`);
+    if (process.env.NODE_ENV === 'development') {
+      console.log('Email sent successfully');
+    }
   } catch (error) {
-    console.error('❌ SendGrid API Email Error:', error);
+    if (process.env.NODE_ENV === 'development') {
+      console.error('SendGrid API error');
+    }
     throw error;
   }
 };

@@ -2,6 +2,7 @@ import { pool } from '../db.js';
 import { walletQueries } from "../helpers/queries.js";
 import { v4 as uuidv4 } from "uuid";
 import { roundToTwoDecimals } from "../utils/math.js";
+import { isValidWithdrawalAddress } from "../helpers/validations.js";
 
 export const withdrawController = async (req, res) => {
   const client = await pool.connect();
@@ -12,12 +13,19 @@ export const withdrawController = async (req, res) => {
     if (!userId || !amount || !passcode || !withdrawAddress) {
       return res.status(400).json({
         statusCode: 400,
-        message: "Invalid payload",
+        message: "Invalid request",
         data: null,
       });
     }
 
- // Verify user passcode
+    if (!isValidWithdrawalAddress(withdrawAddress)) {
+      return res.status(400).json({
+        statusCode: 400,
+        message: "Invalid request",
+        data: null,
+      });
+    }
+
     const userResult = await client.query(
       `SELECT passcode FROM users.userDetails WHERE "userId" = $1`,
       [userId]
@@ -26,7 +34,7 @@ export const withdrawController = async (req, res) => {
     if (userResult.rowCount === 0) {
       return res.status(400).json({
         statusCode: 400,
-        message: "User not found",
+        message: "Invalid request",
         data: null,
       });
     }
@@ -35,7 +43,7 @@ export const withdrawController = async (req, res) => {
     if (validPasscode !== passcode) {
       return res.status(400).json({
         statusCode: 400,
-        message: "Passcode is wrong",
+        message: "Invalid request",
         data: null,
       });
     }
@@ -49,19 +57,18 @@ export const withdrawController = async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(400).json({
         statusCode: 400,
-        message: "Wallet not found",
+        message: "Invalid request",
         data: null,
       });
     }
 
     const { earnings } = walletResult.rows[0];
 
-    // 2️⃣ Validate balance
     if (Number(earnings) < withdrawAmount) {
       await client.query("ROLLBACK");
       return res.status(400).json({
         statusCode: 400,
-        message: "Insufficient balance",
+        message: "Invalid request",
         data: null,
       });
     }
@@ -86,12 +93,14 @@ export const withdrawController = async (req, res) => {
 
     return res.status(200).json({
       statusCode: 200,
-      message: "Withdraw Successfully",
-      data: { remainingBalance,withdrawId,withdrawAddress}
+      message: "Withdrawal successful",
+      data: { remainingBalance, withdrawId }
     });
   } catch (error) {
     await client.query("ROLLBACK");
-    console.error("Withdraw API Error:", error);
+    if (process.env.NODE_ENV === 'development') {
+      console.error("Withdraw Error");
+    }
     return res.status(500).json({
       statusCode: 500,
       message: "Internal Server Error",

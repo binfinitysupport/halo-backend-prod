@@ -5,9 +5,21 @@ import userRoutes from './routes/userRoutes.js';
 
 const app = express();
 
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:', 'https:']
+    }
+  },
+  hsts: { maxAge: 31536000, includeSubDomains: true, preload: true },
+  frameOptions: { action: 'deny' },
+  noSniff: true,
+  xssFilter: true
+}));
 
-// CORS + Middlewares (same as before)
 const raw = process.env.FRONTEND_URL || '';
 const whitelist = raw.split(',').map(s => s.trim()).filter(Boolean);
 
@@ -24,14 +36,18 @@ const corsOptions = {
       callback(new Error('Not allowed by CORS'));
     }
   },
-  credentials: true
+  credentials: whitelist.length === 1,
+  optionsSuccessStatus: 200
 };
 
 import { payloadEncryptionMiddleware } from './middleware/payloadEncryption.js';
+import { inputSanitizerMiddleware } from './middleware/inputSanitizer.js';
 
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ limit: '10kb' }));
 app.use(payloadEncryptionMiddleware);
+app.use(inputSanitizerMiddleware);
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.use('/api', userRoutes);

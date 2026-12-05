@@ -28,7 +28,9 @@ export const emailVerify = async (email) => {
     }/email-confirm?email=${encodeURIComponent(email)}&otp=${encodeURIComponent(
       otp
     )}`;
-    console.log("Verify Link:", verifyLink);
+    if (process.env.NODE_ENV === 'development') {
+      console.log("Verify Link (dev only)");
+    }
     // 6️⃣ Build HTML email
     const html = `
 <!DOCTYPE html>

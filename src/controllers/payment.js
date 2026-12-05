@@ -65,17 +65,21 @@ export const createPayin = async (depositData) => {
       order_id,
       type: "static",
     };
-    console.log("📤 OxaPay Payload:", payload);
+    if (process.env.NODE_ENV === 'development') {
+      console.log("OxaPay request initiated");
+    }
     const headers = {
       "Content-Type": "application/json",
-      merchant_api_key: OXAPAY_API_KEY, // 🔥 CORRECT HEADER (according to docs)
+      merchant_api_key: OXAPAY_API_KEY,
     };
 
-    const url = `${OXAPAY_API_BASE}/static-address`; // should be: https://api.oxapay.com/v1/payment
+    const url = `${OXAPAY_API_BASE}/static-address`;
     const apiResp = await axios.post(url, payload, { headers });
     const data = apiResp.data?.data;
 
-    console.log("✅ OxaPay Response:", data);
+    if (process.env.NODE_ENV === 'development') {
+      console.log("OxaPay request completed");
+    }
 
     // 🔥 DB Store
     await upsertPayin(data?.track_id, {
@@ -89,8 +93,10 @@ export const createPayin = async (depositData) => {
 
     return { success: true, data };
   } catch (err) {
-    console.error("❌ Payin Create Error", err.response?.data || err.message);
-    return { success: false, error: err.response?.data || err.message };
+    if (process.env.NODE_ENV === 'development') {
+      console.error("Payin Create Error");
+    }
+    return { success: false, error: 'Payment processing failed' };
   }
 };
 

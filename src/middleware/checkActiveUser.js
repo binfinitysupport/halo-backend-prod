@@ -29,7 +29,7 @@ export const checkActiveUser = async (req, res, next) => {
           (normalizedEmail && phoneStr)) {
         return res.status(400).json({
           statusCode: 400,
-          message: 'Please provide either email or phone number to login.',
+          message: 'Invalid request',
           data: null
         });
       }
@@ -74,7 +74,7 @@ export const checkActiveUser = async (req, res, next) => {
       if (!email && !userId) {
         return res.status(400).json({
           statusCode: 400,
-          message: 'Either email or userId is required.',
+          message: 'Invalid request',
           data: null
         });
       }
@@ -96,7 +96,7 @@ export const checkActiveUser = async (req, res, next) => {
     if (!userResult || userResult.rows.length === 0) {
       return res.status(400).json({
         statusCode: 400,
-        message: 'User not found.',
+        message: 'Invalid request',
         data: null
       });
     }

@@ -4,7 +4,9 @@ import 'dotenv/config';
 
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
+  ssl: process.env.NODE_ENV === 'production'
+    ? { rejectUnauthorized: true }
+    : false
 });
 
 export async function initDb() {
@@ -24,9 +26,13 @@ export async function initDb() {
       );
     `);
 
-    console.log('Database connection successful');
+    if (process.env.NODE_ENV === 'development') {
+      console.log('Database connection successful');
+    }
 
   } catch (err) {
-    console.log('Database connection error:', err);
+    if (process.env.NODE_ENV === 'development') {
+      console.log('Database connection error:', err);
+    }
   }
 }
