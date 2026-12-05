@@ -1,229 +1,337 @@
+
 import { pool } from "../../db.js";
-import { userQueries, avengersQueries } from "../../helpers/queries.js";
+import { userQueries } from "../../helpers/queries.js";
 
 export const getTeamsData = async (userId, isAdmin) => {
   try {
-    // 1️⃣ Get user generations
-    const genRes = await pool.query(userQueries.getUserGenerations, [userId]);
-    const genCommissionsRes = await pool.query(userQueries.getGenCommissions, [userId]);
-    if (genRes.rows.length === 0) return { message: "User not found" };
+    // 1. Get logged-in user's generations
+    const genRes = await pool.query(
+      userQueries.getUserGenerations,
+      [userId]
+    );
 
-    const { firstGen, secondGen, thirdGen, fourthGen, fifthGen, userName } = genRes.rows[0];
-    const { firstGenCommission, secondGenCommission, thirdGenCommission, fourthGenCommission, fifthGenCommission } = genCommissionsRes?.rows[0];
-    const allGenUserIds = [
-      ...(firstGen || []),
-      ...(secondGen || []),
-      ...(thirdGen || []),
-      ...(fourthGen || []),
-      ...(fifthGen || []),
+    if (genRes.rows.length === 0) {
+      return {
+        statusCode: 404,
+        message: "User not found",
+        data: null,
+      };
+    }
+
+    const {
+      firstGen = [],
+      secondGen = [],
+      thirdGen = [],
+      fourthGen = [],
+      fifthGen = [],
+      sixthGen = [],
+    } = genRes.rows[0];
+
+    // 2. Prepare all six generations
+    const generations = [
+      { key: "genOne", ids: firstGen || [] },
+      { key: "genTwo", ids: secondGen || [] },
+      { key: "genThree", ids: thirdGen || [] },
+      { key: "genFour", ids: fourthGen || [] },
+      { key: "genFive", ids: fifthGen || [] },
+      { key: "genSix", ids: sixthGen || [] },
     ];
 
+    // 3. Collect unique user IDs
+    const allGenUserIds = [
+      ...new Set(
+        generations.flatMap((gen) =>
+          gen.ids.map((id) => String(id))
+        )
+      ),
+    ];
+
+    // 4. Empty generations response
     if (allGenUserIds.length === 0) {
+      const emptyStats = {};
+
+      generations.forEach(({ key }) => {
+        emptyStats[key] = {
+          members: 0,
+          effectiveMembers: 0,
+          structuralVolume: 0,
+          dailyPartnerReward: 0,
+        };
+      });
+
+      const emptyTeamList = {};
+
+      generations.forEach(({ key }) => {
+        emptyTeamList[key] = {
+          members: 0,
+          users: [],
+        };
+      });
+
       return {
         statusCode: 200,
         message: "success",
         data: {
-          username: userName,
-          totalDownlines: 0,
-          totalPromationComission: 0,
-          teamRecharge: 0,
-          teamWitdrawls: 0,
-          genOne: { reffered: 0, valid: 0, commission: 0, teamRecharge: 0 },
-          genTwo: { reffered: 0, valid: 0, commission: 0, teamRecharge: 0 },
-          genThree: { reffered: 0, valid: 0, commission: 0, teamRecharge: 0 },
-          genFour: { reffered: 0, valid: 0, commission: 0, teamRecharge: 0 },
-          genFive: { reffered: 0, valid: 0, commission: 0, teamRecharge: 0 },
+          partnersSize: 0,
+          totalEffectiveMembers: 0,
+          level1Depositors: 0,
+          todaysNewMembers: 0,
+          todaysNewDepositors: 0,
+          totalPartnerPersonalCommission: 0,
+          totalPartnerDeposits: 0,
+          effectiveMembers: 0,
+          partnerStatistics: emptyStats,
+          teamList: emptyTeamList,
         },
       };
     }
 
-    // 2️⃣ Fetch generation users
-    const genUsersRes = await pool.query(userQueries.getUsersByIds, [allGenUserIds]);
-    const genUsers = genUsersRes.rows;
+    // 5. Get today's IST date
+    const todayIST = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
 
-    // 3️⃣ Fetch wallets
-    const walletRes = await pool.query(userQueries.getWalletsByUserIds, [allGenUserIds]);
-    const wallets = walletRes.rows;
+    // 6. Fetch users, wallets, rewards and today's deposits
+    const [
+      detailsRes,
+      walletsRes,
+      rewardsRes,
+      todayDepositsRes,
+    ] = await Promise.all([
+      pool.query(
+        userQueries.getUsersDetailsByIds,
+        [allGenUserIds]
+      ),
 
-    // 4️⃣ Fetch withdrawals
-    const withdrawRes = await pool.query(userQueries.getWithdrawalsByUserIds, [allGenUserIds]);
-    const withdrawals = withdrawRes.rows;
+      pool.query(
+        userQueries.getWalletsByUserIds,
+        [allGenUserIds]
+      ),
 
-    // 🔥 Rule updates start here
+      pool.query(
+        userQueries.getPartnerRewards,
+        [userId, todayIST, allGenUserIds]
+      ),
 
-    // ➤ totalDownlines = only FIRST GENERATION users who deposited
-    const totalDownlines = Number((firstGen || []).length) + Number((secondGen || []).length) + Number((thirdGen || []).length) + Number((fourthGen || []).length) + Number((fifthGen || []).length)
+      pool.query(
+        userQueries.getTodayDepositorsByIds,
+        [allGenUserIds, todayIST]
+      ),
+    ]);
 
-    // ➤ Sum commissions safely
-    const totalPromationComission = Number(firstGenCommission) + Number(secondGenCommission) + Number(thirdGenCommission) + Number(fourthGenCommission) + Number(fifthGenCommission)
+    const genUsers = detailsRes.rows;
+    const wallets = walletsRes.rows;
+    const rewards = rewardsRes.rows;
 
-    // ➤ teamRecharge (exclude free money)
-    const teamRecharge = wallets.reduce((acc, w) => {
-      let amount = Number(w.deposits || 0);
-      // if (w.isFreeMoney) amount -= 8;        // remove free claimed amount
-      return acc + (amount > 0 ? amount : 0);
-    }, 0);
-    const firstLevelBonusResult = await pool.query(
-      avengersQueries.getFirstLevelBonus,
-      [userId]
+    // 7. Create lookup maps
+    const userMap = new Map(
+      genUsers.map((user) => [
+        String(user.userId),
+        user,
+      ])
     );
-    const firstLevelBonus =
-      firstLevelBonusResult.rows[0]?.firstLevelBonus || 0;
 
-    // ➤ teamWithdrawals
-    const teamWitdrawls = withdrawals.reduce(
-      (acc, w) => acc + Number(w.amount || 0),
+    const walletMap = new Map(
+      wallets.map((wallet) => [
+        String(wallet.userId),
+        wallet,
+      ])
+    );
+
+    const rewardMap = new Map(
+      rewards.map((reward) => [
+        String(reward.senderUserId),
+        reward,
+      ])
+    );
+
+    const todayDepositorIds = new Set(
+      todayDepositsRes.rows.map((row) =>
+        String(row.userId)
+      )
+    );
+
+    // 8. Get generation statistics
+    const getGenStats = (genIds) => {
+      const ids = (genIds || []).map((id) => String(id));
+
+      let effectiveMembers = 0;
+      let structuralVolume = 0;
+      let dailyPartnerReward = 0;
+
+      ids.forEach((id) => {
+        const user = userMap.get(id);
+        const wallet = walletMap.get(id);
+        const reward = rewardMap.get(id);
+
+        if (user?.isDeposited === true) {
+          effectiveMembers++;
+        }
+
+        structuralVolume += Number(
+          wallet?.deposits || 0
+        );
+
+        dailyPartnerReward += Number(
+          reward?.dailyCommission || 0
+        );
+      });
+
+      return {
+        members: ids.length,
+        effectiveMembers,
+        structuralVolume: Number(
+          structuralVolume.toFixed(2)
+        ),
+        dailyPartnerReward: Number(
+          dailyPartnerReward.toFixed(2)
+        ),
+      };
+    };
+
+    // 9. Build partner statistics
+    const partnerStatistics = {};
+
+    generations.forEach(({ key, ids }) => {
+      partnerStatistics[key] = getGenStats(ids);
+    });
+
+    // 10. Overall dashboard calculations
+    const partnersSize = allGenUserIds.length;
+
+    const totalEffectiveMembers = generations.reduce(
+      (total, gen) =>
+        total +
+        partnerStatistics[gen.key].effectiveMembers,
       0
     );
 
-    const validMembers = genUsers.filter(u => u.isDeposited === true).length;
+    // Gen1 deposited members
+    const level1Depositors =
+      partnerStatistics.genOne.effectiveMembers;
 
-    // 🔹 Individual generation counts
-    const getGenStats = (genArray) => {
-      const reffered = genArray?.length || 0;
-      const valid = genArray?.filter(id => {
-        const u = genUsers.find(g => g.userId === id);
-        return u?.isDeposited === true;
-      }).length || 0;
-      return { reffered, valid };
-    };
-    // 🔹 helper for generation recharge
-    const getGenRecharge = (genArray) => {
-      return (genArray || []).reduce((acc, id) => {
-        const wallet = wallets.find(w => w.userId === id);
-        if (!wallet) return acc;
+    // Today's new registrations
+    const todaysNewMembers = genUsers.filter((user) => {
+      if (!user.created_at) return false;
 
-        let amount = Number(wallet.deposits || 0);
-        if (wallet.isFreeMoney) amount -= 8;
-
-        return acc + (amount > 0 ? amount : 0);
-      }, 0);
-    };
-    const genOne = getGenStats(firstGen);
-    const genTwo = getGenStats(secondGen);
-    const genThree = getGenStats(thirdGen);
-    const genFour = getGenStats(fourthGen);
-    const genFive = getGenStats(fifthGen);
-
-    // 🔥 Admin view
-    if (isAdmin) {
-      const genUsersDetails = await pool.query(userQueries.getUsersDetailsByIds, [allGenUserIds]);
-      const details = genUsersDetails.rows;
-
-      return {
-        statusCode: 200,
-        message: "success",
-        data: {
-          username: userName,
-          totalDownlines,
-          totalPromationComission,
-          teamRecharge,
-          teamWitdrawls,
-          genOne: {
-            ...genOne,
-            commission: firstGenCommission,
-            users: details
-              .filter(u => firstGen.includes(u.userId))
-              .map(u => ({
-                ...u,
-                wallet: wallets.find(w => w.userId === u.userId)?.deposits || 0,
-                earnings: wallets.find(w => w.userId === u.userId)?.totalCommission || 0,
-              }))
-          },
-          genTwo: {
-            ...genTwo,
-            commission: secondGenCommission,
-            users: details
-              .filter(u => secondGen.includes(u.userId))
-              .map(u => ({
-                ...u,
-                wallet: wallets.find(w => w.userId === u.userId)?.deposits || 0,
-                earnings: wallets.find(w => w.userId === u.userId)?.totalCommission || 0,
-              }))
-          },
-          genThree: {
-            ...genThree,
-            commission: thirdGenCommission,
-            users: details
-              .filter(u => thirdGen.includes(u.userId))
-              .map(u => ({
-                ...u,
-                wallet: wallets.find(w => w.userId === u.userId)?.deposits || 0,
-                earnings: wallets.find(w => w.userId === u.userId)?.totalCommission || 0,
-              }))
-          },
-          genFour: {
-            ...genFour,
-            commission: fourthGenCommission,
-            users: details
-              .filter(u => fourthGen.includes(u.userId))
-              .map(u => ({
-                ...u,
-                wallet: wallets.find(w => w.userId === u.userId)?.deposits || 0,
-                earnings: wallets.find(w => w.userId === u.userId)?.totalCommission || 0,
-              }))
-          },
-          genFive: {
-            ...genFive,
-            commission: fifthGenCommission,
-            users: details
-              .filter(u => fifthGen.includes(u.userId))
-              .map(u => ({
-                ...u,
-                wallet: wallets.find(w => w.userId === u.userId)?.deposits || 0,
-                earnings: wallets.find(w => w.userId === u.userId)?.totalCommission || 0,
-              }))
-          }
+      const registrationDate = new Intl.DateTimeFormat(
+        "en-CA",
+        {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
         }
-      };
-    }
+      ).format(new Date(user.created_at));
 
-    // 🔥 Normal user response
+      return registrationDate === todayIST;
+    }).length;
+
+    // Today's new depositors
+    const todaysNewDepositors = todayDepositorIds.size;
+
+    // Total commission received from all six generations
+    const totalPartnerPersonalCommission = rewards.reduce(
+      (total, reward) =>
+        total + Number(reward.totalCommission || 0),
+      0
+    );
+
+    // Total deposits made by all six generations
+    const totalPartnerDeposits = wallets.reduce(
+      (total, wallet) =>
+        total + Number(wallet.deposits || 0),
+      0
+    );
+
+    // 11. Build team list for all six generations
+    const getTeamUsers = (genIds) => {
+      return (genIds || [])
+        .map((id) => {
+          const userIdString = String(id);
+
+          const user = userMap.get(userIdString);
+          const wallet = walletMap.get(userIdString);
+
+          if (!user) return null;
+
+          // Count this user's own six generations
+          const teamCount = [
+            user.firstGen || [],
+            user.secondGen || [],
+            user.thirdGen || [],
+            user.fourthGen || [],
+            user.fifthGen || [],
+            user.sixthGen || [],
+          ].reduce(
+            (total, gen) => total + gen.length,
+            0
+          );
+
+          return {
+            userId: user.userId,
+            phone: user.phone,
+            registeredAt: user.created_at,
+            userLevel: wallet?.userLevel ?? null,
+            depositAmount: Number(
+              wallet?.deposits || 0
+            ),
+            teamCount,
+          };
+        })
+        .filter(Boolean);
+    };
+
+    const teamList = {};
+
+    generations.forEach(({ key, ids }) => {
+      teamList[key] = {
+        members: ids.length,
+        users: getTeamUsers(ids),
+      };
+    });
+
+    // 12. Final response
     return {
       statusCode: 200,
       message: "success",
       data: {
-        username: userName,
-        totalDownlines,
-        totalPromationComission,
-        teamRecharge,
-        firstLevelBonus,
-        teamWitdrawls,
-        validMembers,
-        genOne: {
-          ...genOne,
-          commission: Number(firstGenCommission || 0),
-          teamRecharge: getGenRecharge(firstGen),
-        },
+        partnersSize,
 
-        genTwo: {
-          ...genTwo,
-          commission: Number(secondGenCommission || 0),
-          teamRecharge: getGenRecharge(secondGen),
-        },
+        totalEffectiveMembers,
 
-        genThree: {
-          ...genThree,
-          commission: Number(thirdGenCommission || 0),
-          teamRecharge: getGenRecharge(thirdGen),
-        },
+        level1Depositors,
 
-        genFour: {
-          ...genFour,
-          commission: Number(fourthGenCommission || 0),
-          teamRecharge: getGenRecharge(fourthGen),
-        },
+        todaysNewMembers,
 
-        genFive: {
-          ...genFive,
-          commission: Number(fifthGenCommission || 0),
-          teamRecharge: getGenRecharge(fifthGen),
-        }
+        todaysNewDepositors,
+
+        totalPartnerPersonalCommission: Number(
+          totalPartnerPersonalCommission.toFixed(2)
+        ),
+
+        totalPartnerDeposits: Number(
+          totalPartnerDeposits.toFixed(2)
+        ),
+
+        effectiveMembers: totalEffectiveMembers,
+
+        partnerStatistics,
+
+        teamList,
       },
     };
 
   } catch (err) {
     console.error("Teams Handler Error:", err);
-    return { statusCode: 400, message: "failed", data: null };
+
+    return {
+      statusCode: 400,
+      message: "failed",
+      data: null,
+    };
   }
 };

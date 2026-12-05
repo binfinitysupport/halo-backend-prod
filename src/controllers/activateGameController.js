@@ -1,130 +1,226 @@
-// src/controllers/activateGameController.js
-import { pool } from '../db.js';
+
+import { pool } from "../db.js";
 import { roundToTwoDecimals } from "../utils/math.js";
+
 export const activateGame = async (req, res) => {
-  const { userId } = req.body;
-  if (!userId)
-    return res.status(400).json({ statusCode: 400, message: "userId is required" });
+  const { userId, level, server } = req.body;
+
+  if (!userId || !level || !server) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: "userId and level are required",
+    });
+  }
 
   const client = await pool.connect();
+
   try {
     await client.query("BEGIN");
 
-    // 1️⃣ Fetch wallet
+    // 1. Level configuration
+    const levelConfig = {
+      Level1: {
+        amount: 70,
+        rate: 1.6,
+        platformFee: 0.5,
+        activationColumn: "firstLevelActivatedTime",
+      },
+      Level2: {
+        amount: 210,
+        rate: 1.8,
+        platformFee: 1,
+        activationColumn: "secondLevelActivatedTime",
+      },
+      Level3: {
+        amount: 480,
+        rate: 2,
+        platformFee: 1,
+        activationColumn: "thirdLevelActivatedTime",
+      },
+      Level4: {
+        amount: 1100,
+        rate: 2.25,
+        platformFee: 1,
+        activationColumn: "fourthLevelActivatedTime",
+      },
+    };
+
+    const selectedLevel = levelConfig[level];
+
+    if (!selectedLevel) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({
+        statusCode: 400,
+        message: "Invalid level",
+      });
+    }
+
+    // 2. Fetch wallet and lock row
     const walletRes = await client.query(
-      `SELECT "deposits","userLevel","lastActivatedAt","userTodaysCommission","adminWallet"
-       FROM users.wallets WHERE "userId" = $1 FOR UPDATE`,
+      `
+        SELECT
+          "deposits",
+          "adminWallet",
+          "userLevel",
+          "freeTrailCount",
+          "firstLevelActivatedTime",
+          "secondLevelActivatedTime",
+          "thirdLevelActivatedTime",
+          "fourthLevelActivatedTime"
+        FROM users.wallets
+        WHERE "userId" = $1
+        FOR UPDATE
+      `,
       [userId]
     );
 
     if (walletRes.rowCount === 0) {
       await client.query("ROLLBACK");
-      return res.status(404).json({ message: "Wallet not found" });
+      return res.status(404).json({
+        statusCode: 404,
+        message: "Wallet not found",
+      });
     }
 
     const wallet = walletRes.rows[0];
-    const userLevel = wallet.userLevel;
-    // 🆕 Direct invite eligibility check
-    const inviteRules = {
-      Level1: 0,
-      Level2: 3,
-      Level3: 10,
-      Level4: 20,
-    };
 
-    // Fetch firstGen
-    const genRes = await client.query(
-      `SELECT "firstGen" FROM users.userDetails WHERE "userId" = $1`,
-      [userId]
-    );
+    const dbLevel = wallet.userLevel;
 
-    const firstGen = genRes.rows[0]?.firstGen || [];
-    const directInvitesCount = firstGen.length;
+    // 3. Check sufficient balance FIRST
+    const availableBalance =
+      Number(wallet.deposits || 0) +
+      Number(wallet.adminWallet || 0);
 
-    // Required invites for this level
-    const requiredInvites = inviteRules[userLevel] ?? 0;
-
-    // ❌ Block activation if not enough invites
-    if (directInvitesCount < requiredInvites) {
+    if (availableBalance < selectedLevel.amount) {
       await client.query("ROLLBACK");
+
       return res.status(400).json({
         statusCode: 400,
-        message: `You need at least ${requiredInvites} direct invites to activate ${userLevel}.`,
+        message: `Insufficient balance! Minimum ${selectedLevel.amount} required for ${level}.`,
+        data: {
+          availableBalance,
+          requiredAmount: selectedLevel.amount,
+        },
       });
     }
-    const purchaseAmount = Number(wallet.deposits || 0) + Number(wallet.adminWallet || 0);
-    const lastActivatedAt = wallet.lastActivatedAt ? Number(wallet.lastActivatedAt) : null;
 
-    if (!purchaseAmount || !userLevel) {
-      await client.query("ROLLBACK");
-      return res.status(400).json({ message: "User has not purchased any level" });
-    }
+    // 4. Check selected level's 24-hour cooldown
+    const previousActivation = wallet[selectedLevel.activationColumn];
 
-    // 2️⃣ 24 Hour Cooldown
-    if (lastActivatedAt) {
-      const last = new Date(lastActivatedAt);
-      const now = new Date();
-      const diff = (now - last) / (1000 * 60 * 60);
+    const nowTimestamp = Date.now();
+
+    if (previousActivation) {
+      const lastActivation = new Date(Number(previousActivation));
+      const now = new Date(nowTimestamp);
+
+      const diff = (now - lastActivation) / (1000 * 60 * 60);
+
       if (diff < 24) {
         await client.query("ROLLBACK");
+
         return res.status(400).json({
-          message: `Please wait ${(24 - diff).toFixed(1)} more hours before next activation.`,
+          statusCode: 400,
+          message: `Please wait ${(24 - diff).toFixed(1)} more hours before activating ${level} again.`,
         });
       }
     }
 
-    // 3️⃣ Level Commission %
-    const levelRates = { free: 0, Level1: 1.2, Level2: 1.5, Level3: 1.8, Level4: 2.4 };
-    const levelRate = levelRates[userLevel];
-    if (levelRate === undefined) {
-      await client.query("ROLLBACK");
-      return res.status(400).json({ message: "Invalid userLevel" });
-    }
+    // 5. Fixed purchase amount
+    const purchaseAmount = selectedLevel.amount;
 
-    const totalCommission = roundToTwoDecimals((purchaseAmount * levelRate) / 100);
+    // 6. Calculate total commission BEFORE platform fee
+    const TotalIncome = roundToTwoDecimals(
+      (purchaseAmount * selectedLevel.rate) / 100
+    );
 
-    // 4️⃣ Fetch user → get referral chain
+    // 7. Calculate platform fee ONLY on user's direct commission
+    const platformFee = roundToTwoDecimals(
+      (TotalIncome * selectedLevel.platformFee) / 100
+    );
+
+    // 8. User income AFTER platform fee
+    const userIncome = roundToTwoDecimals(
+      TotalIncome - platformFee
+    );
+
+    const userShare = userIncome;
+
+    // 9. Fetch user referral details
     const meRes = await client.query(
-      `SELECT "refferedCode","email" FROM users.userDetails WHERE "userId" = $1`,
+      `
+        SELECT "refferedCode", "email"
+        FROM users.userDetails
+        WHERE "userId" = $1
+      `,
       [userId]
     );
 
-    const senderEmail = meRes.rows[0]?.email || null;
-    let currentCode = meRes.rows[0]?.refferedCode || null;
+    if (meRes.rowCount === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(404).json({
+        statusCode: 404,
+        message: "User details not found",
+      });
+    }
+
+    const senderEmail = meRes.rows[0].email || null;
+    let currentCode = meRes.rows[0].refferedCode || null;
+
+    // 10. Fetch six generations
     const uplines = [];
 
     const getByReferralCode = `
-      SELECT "userId","email","refferedCode","refferalCode"
+      SELECT
+        "userId",
+        "email",
+        "refferedCode",
+        "refferalCode"
       FROM users.userDetails
       WHERE "refferalCode" = $1
       LIMIT 1;
     `;
 
-    for (let gen = 1; gen <= 5; gen++) {
+    for (let gen = 1; gen <= 6; gen++) {
       if (!currentCode) break;
-      const ref = await client.query(getByReferralCode, [currentCode]);
+
+      const ref = await client.query(
+        getByReferralCode,
+        [currentCode]
+      );
+
       if (ref.rowCount === 0) break;
 
       const user = ref.rows[0];
-      uplines.push({ gen, userId: Number(user.userId), email: user.email });
+
+      uplines.push({
+        gen,
+        userId: Number(user.userId),
+        email: user.email,
+      });
+
       currentCode = user.refferedCode || null;
     }
 
-    // 5️⃣ Gen commissions
-    const genPercents = { 1: 7, 2: 5, 3: 4, 4: 3, 5: 2 };
+    // 11. Six-generation commission percentages
+    const genPercents = {
+      1: 8,
+      2: 4,
+      3: 3,
+      4: 2,
+      5: 2,
+      6: 1,
+    };
+
     const genBonuses = {};
 
-    uplines.forEach(up => {
-      genBonuses[up.gen] = roundToTwoDecimals((totalCommission * genPercents[up.gen]) / 100);
+    uplines.forEach((up) => {
+      genBonuses[up.gen] = roundToTwoDecimals(
+        (TotalIncome * genPercents[up.gen]) / 100
+      );
     });
 
-    // User gets full base commission (only direct game earnings)
-    const userShare = totalCommission;
-
-    // 6️⃣ Update user wallet (earnings, totalCommission, today's commission)
-    const nowTimestamp = Date.now();
-
-    // 🔥 level → timestamp column mapping
+    // 12. Update user's wallet and selected level activation time
     const levelTimeColumns = {
       Level1: "firstLevelActivatedTime",
       Level2: "secondLevelActivatedTime",
@@ -132,91 +228,181 @@ export const activateGame = async (req, res) => {
       Level4: "fourthLevelActivatedTime",
     };
 
-    const levelTimeColumn = levelTimeColumns[userLevel];
+    const levelTimeColumn = levelTimeColumns[level];
 
-    // 🔥 Update query
+    const today = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Kolkata",
+    });
+
     await client.query(
       `
-  UPDATE users.wallets
-  SET 
-    "earnings" = COALESCE("earnings", 0) + $1,
-    "totalCommission" = COALESCE("totalCommission", 0) + $1,
-    "userTodaysCommission" = $1,
-    "lastActivatedAt" = $3,
+    UPDATE users.wallets
+    SET
+      "earnings" = COALESCE("earnings", 0) + $1,
+      "totalCommission" = COALESCE("totalCommission", 0) + $1,
 
-    -- ✅ update only first time
-    "${levelTimeColumn}" = COALESCE("${levelTimeColumn}", $3)
+      "userTodaysCommission" =
+        CASE
+          WHEN "commissionUpdatedDate" = $4::DATE
+          THEN COALESCE("userTodaysCommission", 0) + $1
+          ELSE $1
+        END,
 
-  WHERE "userId" = $2
+      "commissionUpdatedDate" = $4::DATE,
+      "lastActivatedAt" = $2,
+      "${levelTimeColumn}" = $2
+
+    WHERE "userId" = $3
   `,
-      [userShare, userId, nowTimestamp]
+      [userShare, nowTimestamp, userId, today]
     );
 
-    // 7️⃣ Insert user’s own commission into rewards table
+    // 13. Insert user's direct commission into rewards
+    const orderId = `ORD${Math.floor(100000 + Math.random() * 900000)}`;
+
     await client.query(
-      `INSERT INTO users.rewards
-       ("receiverUserId","receiverEmail","senderUserId","commission","senderEmail","discription")
-       VALUES ($1,$2,$3,$4,$5,$6)`,
-      [userId, senderEmail, userId, userShare, senderEmail, "AGS Quantization Income"]
+      `
+    INSERT INTO users.rewards
+    (
+      "receiverUserId",
+      "receiverEmail",
+      "senderUserId",
+      "commission",
+      "platformFee",
+      "senderEmail",
+      "discription",
+      "userLevel",
+      "server",
+      "orderId"
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+  `,
+      [
+        userId,
+        senderEmail,
+        userId,
+        userShare,
+        platformFee,
+        senderEmail,
+        "AGS Quantization Income",
+        level,
+        server || null,
+        orderId,
+      ]
     );
 
-    // 8️⃣ Distribute generation commissions + insert reward history
+    // 14. Distribute six-generation commissions
+    const genColumns = {
+      1: '"firstGenCommission"',
+      2: '"secondGenCommission"',
+      3: '"thirdGenCommission"',
+      4: '"fourthGenCommission"',
+      5: '"fifthGenCommission"',
+      6: '"sixthGenCommission"',
+    };
+
     for (const up of uplines) {
       const bonus = genBonuses[up.gen];
+
       if (bonus <= 0) continue;
 
-      // 🔥 Map generation → column
-      let genColumn = "";
-      if (up.gen === 1) genColumn = `"firstGenCommission"`;
-      else if (up.gen === 2) genColumn = `"secondGenCommission"`;
-      else if (up.gen === 3) genColumn = `"thirdGenCommission"`;
-      else if (up.gen === 4) genColumn = `"fourthGenCommission"`;
-      else if (up.gen === 5) genColumn = `"fifthGenCommission"`;
+      const genColumn = genColumns[up.gen];
 
       const update = await client.query(
-        `UPDATE users.wallets
-     SET 
-       "earnings" = COALESCE("earnings", 0) + $1,
-       "totalCommission" = COALESCE("totalCommission", 0) + $1,
-       ${genColumn} = COALESCE(${genColumn}, 0) + $1
-     WHERE "userId" = $2
-     RETURNING "userId"`,
+        `
+          UPDATE users.wallets
+          SET
+            "earnings" = COALESCE("earnings", 0) + $1,
+            "totalCommission" = COALESCE("totalCommission", 0) + $1,
+            ${genColumn} = COALESCE(${genColumn}, 0) + $1
+          WHERE "userId" = $2
+          RETURNING "userId"
+        `,
         [bonus, up.userId]
       );
 
       if (update.rowCount > 0) {
         await client.query(
-          `INSERT INTO users.rewards
-       ("receiverUserId","receiverEmail","senderUserId","commission","senderEmail","discription")
-       VALUES ($1,$2,$3,$4,$5,$6)`,
-          [up.userId, up.email, userId, bonus, senderEmail, "Daily Team Commission"]
+          `
+    INSERT INTO users.rewards
+    (
+      "receiverUserId",
+      "receiverEmail",
+      "senderUserId",
+      "commission",
+      "platformFee",
+      "senderEmail",
+      "discription",
+      "userLevel"
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+  `,
+          [
+            up.userId,
+            up.email,
+            userId,
+            bonus,
+            0,
+            senderEmail,
+            "Daily Team Commission",
+            level,
+          ]
         );
       }
     }
 
+    // 15. Get updated wallet activation timestamps
+    const updatedWalletRes = await client.query(
+      `
+        SELECT
+          "freeTrailCount",
+          "firstLevelActivatedTime",
+          "secondLevelActivatedTime",
+          "thirdLevelActivatedTime",
+          "fourthLevelActivatedTime"
+        FROM users.wallets
+        WHERE "userId" = $1
+      `,
+      [userId]
+    );
+
+    const updatedWallet = updatedWalletRes.rows[0];
+
+    const isFreeTrialAvailable =
+      Number(updatedWallet.freeTrailCount || 0) < 1;
+
     await client.query("COMMIT");
 
+    // 16. Final response
     return res.status(200).json({
       statusCode: 200,
-      message: "Game activated successfully",
+      message: "success",
       data: {
-        userId,
-        userLevel,
-        purchaseAmount,
-        totalCommission,
-        userShare,
-        genBonuses,
-        uplines,
-        userTodaysCommission: userShare,
-        lastActivatedAt: nowTimestamp,
-        nextActivation: "After 24 hours",
+        isFreeTrialAvailable,
+        firstLevelActivatedTime:
+          updatedWallet.firstLevelActivatedTime,
+        secondLevelActivatedTime:
+          updatedWallet.secondLevelActivatedTime,
+        thirdLevelActivatedTime:
+          updatedWallet.thirdLevelActivatedTime,
+        fourthLevelActivatedTime:
+          updatedWallet.fourthLevelActivatedTime,
+        TotalIncome,
+        userIncome,
+        orderId
       },
     });
 
   } catch (err) {
     await client.query("ROLLBACK");
+
     console.error("ActivateGame Error:", err);
-    return res.status(500).json({ statusCode: 500, message: "Internal server error" });
+
+    return res.status(500).json({
+      statusCode: 500,
+      message: "Internal server error",
+    });
+
   } finally {
     client.release();
   }

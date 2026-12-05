@@ -18,7 +18,7 @@ export const depositConfirmController = async (req, res) => {
     });
   }
 
-  if (truncatedAmount < 50) {
+  if (truncatedAmount < 70) {
       throw new Error("Deposit amount must be greater than or equal to 50");
     }
 
@@ -49,8 +49,8 @@ export const depositConfirmController = async (req, res) => {
     const payload = {
       order_id: transactionId,
       amount: truncatedAmount,
-      to_currency: "USDT",
-      network: transactionAccount?.name == "USDT-TRC20" ? "TRON" : "BSC",
+      to_currency: transactionAccount?.name,
+      network: transactionAccount?.accountId,
     };
     const getResponse = await createPayin(payload);
     if (!getResponse || !getResponse.success) {
@@ -63,6 +63,7 @@ export const depositConfirmController = async (req, res) => {
       })
     }
     const track_id = getResponse.data.track_id;
+    const depositAddress = getResponse.data.address
     // 2️⃣ Insert deposit record
     await client.query(depositQueries.insertDeposit, [
       userId,
@@ -70,7 +71,8 @@ export const depositConfirmController = async (req, res) => {
       "pending",
       transactionId,
       transactionAccount,
-      track_id
+      track_id,
+      depositAddress
     ]);
     // 5️⃣ Create or update wallet
    // if (truncatedAmount <= 0) {

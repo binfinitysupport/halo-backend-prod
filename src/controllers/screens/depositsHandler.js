@@ -17,6 +17,7 @@ export const handleDepositsScreen = async (userId) => {
       message: "success",
       data: {
         transactionAccounts: master.walletNetworks,
+        minimumDeposit: master.minimumDeposit
       },
     };
   } catch (error) {

@@ -50,7 +50,7 @@ export const handleWithdrawScreen = async (userId) => {
       [userId]
     );
 
-    const totalRemainingBalance =
+    const withdrawBalance =
       walletResult.rows.length > 0 ? Number(walletResult.rows[0].earnings) : 0;
 
     // 🧭 2. Fetch latest withdraw address
@@ -75,14 +75,16 @@ export const handleWithdrawScreen = async (userId) => {
     );
 
     const passkey = userResult.rows.length > 0 && userResult.rows[0].passcode !== null;
+    const result = await pool.query(avengersQueries.getMasterWalletNetworks);
+    const master = result.rows[0];
 
     return {
       statusCode: 200,
       message: "success",
       data: {
-        totalRemainingBalance,
+        withdrawBalance,
         withdrawAddress,
-        passkey,
+        minimumWithdraw : master.minimumWithdrawal
       },
     };
   } catch (error) {

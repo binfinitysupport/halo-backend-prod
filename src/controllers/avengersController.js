@@ -14,6 +14,7 @@ import { profileHandler } from './screens/profileHandler.js';
 import { handleTaskManagerScreen } from './screens/taskManagerHandler.js';
 import { handleClaimReward } from './screens/claimRewardHandler.js';
 import { updateProfileHandler } from './screens/updateProfile.js';
+import { strategyHandler } from './screens/strategyHandler.js'
 export const avengersController = async (req, res) => {
   try {
     const { userId, screen, isAdmin = false, task, profile } = req.body;
@@ -59,6 +60,7 @@ export const avengersController = async (req, res) => {
       case "genThree":
       case "genFour":
       case "genFive":
+      case "genSix":
         response = await handleMemberScreen(userId, screen);
         break;
       case "teams":
@@ -69,6 +71,9 @@ export const avengersController = async (req, res) => {
         break;
       case "updateProfile":
         response = await updateProfileHandler(userId, profile);
+        break;
+      case "strategy":
+        response = await strategyHandler(userId);
         break;
       case "gameCurrentPlan":
         const userResult = await pool.query(userQueries.getUserLevelById, [userId]);

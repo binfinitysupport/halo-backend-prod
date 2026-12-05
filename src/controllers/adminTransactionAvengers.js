@@ -84,7 +84,7 @@ export const adminTransactionAvengers = async (req, res) => {
       `INSERT INTO users.rewards
            ("receiverUserId","receiverEmail","senderUserId","commission","senderEmail","discription")
            VALUES ($1,$2,$3,$4,$5,$6)`,
-      [user.userId, email, "1234567890", truncatedAmt, "admin@gmail.com", discription]
+      [user.userId, email, "100010", truncatedAmt, "admin@gmail.com", discription]
     )
 
     return res.status(200).json({

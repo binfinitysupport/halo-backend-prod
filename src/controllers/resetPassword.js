@@ -98,21 +98,31 @@ export const resetPassword = async (req, res) => {
   }
 };
 
+
 export const changePassword = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const {
+      userId,
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    } = req.body;
 
-    // 1️⃣ Basic validation
-    if (!email || !password) {
+    // 1. Basic validation
+    if (!userId || !currentPassword || !newPassword || !confirmPassword) {
       return res.status(400).json({
         statusCode: 400,
-        message: "Email, password, and OTP are required",
+        message: "User ID, current password, new password, and confirm password are required",
         data: null,
       });
     }
 
-    // 2️⃣ Check if user exists
-    const userResult = await pool.query(userQueries.getUserByEmail, [email]);
+    // 2. Check if user exists
+    const userResult = await pool.query(
+      userQueries.getUserById,
+      [userId]
+    );
+
     if (userResult.rows.length === 0) {
       return res.status(400).json({
         statusCode: 400,
@@ -120,30 +130,66 @@ export const changePassword = async (req, res) => {
         data: null,
       });
     }
-    // 4️⃣ Strong password validation
-    // const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{8,}$/;
-    // if (!passwordRegex.test(password)) {
-    //   return res.status(400).json({
-    //     statusCode: 400,
-    //     message:
-    //       "Password must be at least 8 characters long, include uppercase, lowercase, number, and special character.",
-    //     data: null,
-    //   });
-    // }
 
-    // 5️⃣ Hash new password
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const user = userResult.rows[0];
 
-    // 6️⃣ Update password in DB
-    await pool.query(userQueries.updateUserPassword, [hashedPassword, email]);
-    
+    // 3. Verify current password
+    const isPasswordValid = await bcrypt.compare(
+      currentPassword,
+      user.password
+    );
+
+    if (!isPasswordValid) {
+      return res.status(400).json({
+        statusCode: 400,
+        message: "Current password is incorrect",
+        data: null,
+      });
+    }
+
+    // 4. Check new password and confirm password
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        statusCode: 400,
+        message: "New password and confirm password do not match",
+        data: null,
+      });
+    }
+
+    // 5. Prevent reusing current password
+    const isSamePassword = await bcrypt.compare(
+      newPassword,
+      user.password
+    );
+
+    if (isSamePassword) {
+      return res.status(400).json({
+        statusCode: 400,
+        message: "New password cannot be the same as current password",
+        data: null,
+      });
+    }
+
+    // 6. Hash new password
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    // 7. Update password using userId
+    await pool.query(
+      userQueries.updateUserPassword,
+      [hashedPassword, userId]
+    );
+
     return res.status(200).json({
       statusCode: 200,
       message: "Password Changed Successfully",
-      data: null,
+      data: {
+        userId: user.userId,
+      },
     });
+
   } catch (error) {
-    console.error("Reset Password Error:", error);
+    console.error("Change Password Error:", error);
+
     return res.status(500).json({
       statusCode: 500,
       message: "Internal Server Error",

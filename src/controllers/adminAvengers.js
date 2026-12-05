@@ -1,5 +1,7 @@
 import { adminWithdrawals } from './screens/adminWithdrawals.js';
+import { getAdminBanners,updateAdminBanner } from './screens/bannersController.js';
 import { Dashboard } from './screens/dashboardHandler.js';
+import { getKycReview, updateKycStatus } from './screens/kycAdminController.js';
 import { Users } from './screens/usersHandler.js';
 export const adminAveners = async (req, res) => {
   const { screen } = req.body;
@@ -22,8 +24,20 @@ export const adminAveners = async (req, res) => {
       case "Users":
         response = await Users();
         break;
-       case "Withdrawals":
+      case "Withdrawals":
         response = await adminWithdrawals();
+        break;
+      case "getKycReview" :
+        response = await getKycReview();
+        break;
+      case "updateKycStatus" :
+        response = await updateKycStatus(req.body);
+        break;
+      case "getAdminBanners" :
+        response = await getAdminBanners();
+        break;
+      case "updateAdminBanner" :
+        response = await updateAdminBanner(req.body);
         break;
       default:
         response = {

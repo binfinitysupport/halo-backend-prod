@@ -1,106 +1,276 @@
+
 import { pool } from "../db.js";
 import crypto from "crypto";
+import { roundToTwoDecimals } from "../utils/math.js";
 
 export const convertEarningsToDeposit = async (req, res) => {
-  const { userId, amount } = req.body;
-
-  if (!userId || amount === undefined) {
+  const {
+    type,
+    amount,
+    userId,
+    reciverUserId,
+    passcode,
+  } = req.body;
+  const senderUserId = userId;
+  // 1. Basic validation
+  if (
+    !type ||
+    amount === undefined ||
+    !senderUserId ||
+    !reciverUserId
+  ) {
     return res.status(400).json({
       statusCode: 400,
-      message: "userId and amount are required",
+      message: "type, amount, senderUserId and reciverUserId are required.",
       data: null,
     });
   }
 
-  const convertAmount = Number(amount);
-
-  if (isNaN(convertAmount) || convertAmount <= 0) {
+  // 2. Validate transaction type
+  if (!["isConverted", "isTransfer"].includes(type)) {
     return res.status(400).json({
       statusCode: 400,
-      message: "Invalid amount",
+      message: "Invalid transaction type.",
       data: null,
     });
   }
+
+  // 3. Validate amount
+  const convertAmount = roundToTwoDecimals(Number(amount));
+
+  if (!Number.isFinite(convertAmount) || convertAmount <= 0) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: "Invalid amount.",
+      data: null,
+    });
+  }
+
+  // 4. Conversion must use the same sender and receiver
+  if (
+    type === "isConverted" &&
+    String(senderUserId) !== String(reciverUserId)
+  ) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: "For conversion, senderUserId and reciverUserId must be the same.",
+      data: null,
+    });
+  }
+
+  // 5. Transfer must use different users
+  if (
+    type === "isTransfer" &&
+    String(senderUserId) === String(reciverUserId)
+  ) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: "Sender and receiver cannot be the same user.",
+      data: null,
+    });
+  }
+
+  // 6. Passcode is mandatory for transfers
+  if (type === "isTransfer" && !passcode) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: "Passcode is required for transfers.",
+      data: null,
+    });
+  }
+
+  const client = await pool.connect();
 
   try {
-    // 1️⃣ Fetch wallet
-    const walletRes = await pool.query(
-      `SELECT "earnings" FROM users.wallets WHERE "userId" = $1`,
-      [userId]
+    await client.query("BEGIN");
+
+    // 7. Verify sender passcode for transfers
+    if (type === "isTransfer") {
+      const senderResult = await client.query(
+        `
+        SELECT "passcode"
+        FROM users.userDetails
+        WHERE "userId" = $1
+        `,
+        [senderUserId]
+      );
+
+      if (senderResult.rows.length === 0) {
+        await client.query("ROLLBACK");
+
+        return res.status(404).json({
+          statusCode: 404,
+          message: "Sender not found.",
+          data: null,
+        });
+      }
+
+      const storedPasscode = senderResult.rows[0].passcode;
+
+      if (
+        storedPasscode === null ||
+        storedPasscode === undefined ||
+        String(passcode) !== String(storedPasscode)
+      ) {
+        await client.query("ROLLBACK");
+
+        return res.status(401).json({
+          statusCode: 401,
+          message: "Invalid passcode.",
+          data: null,
+        });
+      }
+    }
+
+    // 8. Lock sender and receiver wallets
+    const walletResult = await client.query(
+      `
+      SELECT
+        "userId",
+        COALESCE("earnings", 0) AS "earnings",
+        COALESCE("deposits", 0) AS "deposits"
+      FROM users.wallets
+      WHERE "userId" = ANY($1::TEXT[])
+      ORDER BY "userId"
+      FOR UPDATE
+      `,
+      [[senderUserId, reciverUserId]]
     );
 
-    if (walletRes.rows.length === 0) {
+    const senderWallet = walletResult.rows.find(
+      (wallet) => String(wallet.userId) === String(senderUserId)
+    );
+
+    const receiverWallet = walletResult.rows.find(
+      (wallet) => String(wallet.userId) === String(reciverUserId)
+    );
+
+    if (!senderWallet) {
+      await client.query("ROLLBACK");
+
       return res.status(404).json({
         statusCode: 404,
-        message: "Wallet not found",
+        message: "Sender wallet not found.",
         data: null,
       });
     }
 
-    const earnings = Number(walletRes.rows[0].earnings || 0);
+    if (!receiverWallet) {
+      await client.query("ROLLBACK");
 
-    // ❌ Insufficient funds
-    if (convertAmount > earnings) {
+      return res.status(404).json({
+        statusCode: 404,
+        message: "Receiver wallet not found.",
+        data: null,
+      });
+    }
+
+    // 9. Check sender's available earnings
+    if (Number(senderWallet.earnings) < convertAmount) {
+      await client.query("ROLLBACK");
+
       return res.status(400).json({
         statusCode: 400,
-        message: "Insufficient earnings to convert",
+        message: "Insufficient earnings.",
         data: null,
       });
     }
 
-    // 2️⃣ Atomic wallet update (partial conversion)
-    const walletUpdate = await pool.query(
-      `
-      UPDATE users.wallets
-      SET 
-        "earnings" = "earnings" - $1,
-        "deposits" = "deposits" + $1
-      WHERE "userId" = $2
-        AND "earnings" >= $1
-      RETURNING "earnings";
-      `,
-      [convertAmount, userId]
-    );
+    // 10. Generate transaction ID
+    const transactionId =
+      type === "isConverted"
+        ? `CNV-${crypto.randomBytes(6).toString("hex").toUpperCase()}`
+        : `TRNS-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
 
-    // ❌ Race condition protection
-    if (walletUpdate.rowCount === 0) {
-      return res.status(409).json({
-        statusCode: 409,
-        message: "Conversion failed due to concurrent update",
-        data: null,
-      });
+    // 11. Perform wallet updates
+    if (type === "isConverted") {
+      // Convert earnings into deposits in the same wallet
+      await client.query(
+        `
+        UPDATE users.wallets
+        SET
+          "earnings" = COALESCE("earnings", 0) - $1,
+          "deposits" = COALESCE("deposits", 0) + $1
+        WHERE "userId" = $2
+        `,
+        [convertAmount, senderUserId]
+      );
+    } else {
+      // Transfer sender earnings to receiver deposits
+
+      await client.query(
+        `
+        UPDATE users.wallets
+        SET "earnings" = COALESCE("earnings", 0) - $1
+        WHERE "userId" = $2
+        `,
+        [convertAmount, senderUserId]
+      );
+
+      await client.query(
+        `
+        UPDATE users.wallets
+        SET "deposits" = COALESCE("deposits", 0) + $1
+        WHERE "userId" = $2
+        `,
+        [convertAmount, reciverUserId]
+      );
     }
 
-    const remainingEarnings = Number(walletUpdate.rows[0].earnings);
-
-    // 3️⃣ Create deposit transaction
-    const transactionId = `CNV-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
-
-    await pool.query(
+    // 12. Insert transaction record into Transfers table
+    await client.query(
       `
-      INSERT INTO users.deposits
-        ("userId", "amount", "transactionId", "status", "isConverted")
-      VALUES
-        ($1, $2, $3, 'paid', true)
+      INSERT INTO users."Transfers"
+      (
+        "senderUserId",
+        "reciverUserId",
+        amount,
+        "isConverted",
+        "isTransfer",
+        "transactionId"
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)
       `,
-      [userId, convertAmount, transactionId]
+      [
+        senderUserId,
+        reciverUserId,
+        convertAmount,
+        type === "isConverted",
+        type === "isTransfer",
+        transactionId,
+      ]
     );
+
+    // 13. Commit transaction
+    await client.query("COMMIT");
 
     return res.status(200).json({
       statusCode: 200,
-      message: "Earnings converted to deposit successfully",
+      message:
+        type === "isConverted"
+          ? "Earnings converted to deposit successfully."
+          : "Amount transferred successfully.",
       data: {
-        convertedAmount: convertAmount,
-        remainingEarnings,
+        transactionId,
+        type,
+        senderUserId,
+        reciverUserId,
+        amount: convertAmount.toFixed(2),
       },
     });
 
   } catch (error) {
-    console.error("Convert Earnings Error:", error);
+    await client.query("ROLLBACK");
+
+    console.error("Convert / Transfer Error:", error);
+
     return res.status(500).json({
       statusCode: 500,
       message: "Internal Server Error",
       data: null,
     });
+
+  } finally {
+    client.release();
   }
 };

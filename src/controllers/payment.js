@@ -52,8 +52,8 @@ export const createPayin = async (depositData) => {
   try {
     const {
       amount,
-      to_currency = "USDT",
-      network = "TRON",
+      to_currency,
+      network,
       order_id,
     } = depositData;
     const truncatedAmount = roundToTwoDecimals(amount);

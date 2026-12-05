@@ -1,125 +1,232 @@
+
 import bcrypt from 'bcryptjs';
 import { pool } from '../db.js';
-import { generateReferralCode, generateUserId } from "../helpers/generateReferralCode.js";
-import { isValidEmail } from "../helpers/validations.js";
-import { userQueries } from "../helpers/queries.js";
-import { emailVerify } from './emailVerify.js';
-export const registerUser = async (req, res) => {
-  const { userName, email, password, refferedCode } = req.body;
+import { generateReferralCode } from '../helpers/generateReferralCode.js';
+import { isValidEmail, isValidPasscode } from '../helpers/validations.js';
+import { userQueries } from '../helpers/queries.js';
 
-  // validations (same as you had)
-  if (!userName || !email || !password) {
-    return res.status(400).json({ message: "All required fields must be provided." });
+export const registerUser = async (req, res) => {
+  const {
+    countryIso,
+    phone,
+    email,
+    password,
+    passcode,
+    refferedCode
+  } = req.body;
+
+  // Required-field validation
+  if (!countryIso || !phone || !email || !password || !passcode) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: 'All required fields must be provided.'
+    });
   }
-  if (!isValidEmail(email)) return res.status(400).json({ message: "Invalid email format." });
-  // if (!isValidPasscode(passcode)) return res.status(400).json({ message: "Passcode must be exactly 6 digits." });
-  // if (!isStrongPassword(password)) {
-  //   return res.status(400).json({
-  //     message:
-  //       "Password must be at least 8 characters long, include alphanumeric."
-  //   });
-  // }
+
+  if (!isValidEmail(email)) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: 'Invalid email format.'
+    });
+  }
+
+  // Validate and normalize country ISO
+  const iso = String(countryIso).trim().toLowerCase();
+
+  if (!/^[a-z]{2}$/.test(iso)) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: 'Invalid country code.'
+    });
+  }
+
+  // Validate phone number
+  const phoneStr = String(phone).trim();
+
+  if (!/^\d{6,15}$/.test(phoneStr)) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: 'Invalid phone number.'
+    });
+  }
+
+  // Validate passcode
+  const passcodeStr = String(passcode).trim();
+
+  if (!isValidPasscode(passcodeStr)) {
+    return res.status(400).json({
+      statusCode: 400,
+      message: 'Passcode must be exactly 6 digits.'
+    });
+  }
+
+  const normalizedEmail = String(email).trim().toLowerCase();
 
   const client = await pool.connect();
+  let transactionStarted = false;
+
   try {
-    // Use a transaction to keep consistent updates
     await client.query('BEGIN');
+    transactionStarted = true;
 
-    // 1. Check if user exists
-    const existingUser = await client.query(userQueries.checkUserExists, [email]);
-    const existingUserName = await client.query(userQueries.checkUserNameExists, [userName]);
-    const isEmailVerify = existingUser?.rows[0]?.isVerified
-    const isUserNameVerify = existingUserName?.rows[0]?.isVerified
-    if (existingUser.rows.length > 0 && isEmailVerify) {
+    // 1. Check whether the email already exists
+    const existingUser = await client.query(
+      userQueries.checkUserExists,
+      [normalizedEmail]
+    );
+
+    const userExists = existingUser.rows.length > 0;
+    const isEmailVerified = existingUser.rows[0]?.isVerified;
+
+    if (userExists && isEmailVerified) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ message: "User already exists." });
-    }
-    if (existingUserName.rows.length > 0 && isUserNameVerify) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ message: "Username already exists." });
+      transactionStarted = false;
+
+      return res.status(400).json({
+        statusCode: 400,
+        message: 'User already exists.'
+      });
     }
 
-    // 2. Hash password
+    // 2. Check whether phone + country ISO is already used
+    const phoneUsed = await client.query(
+      userQueries.checkPhoneUsedByOther,
+      [phoneStr, iso, normalizedEmail]
+    );
+
+    if (phoneUsed.rows.length > 0) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+
+      return res.status(400).json({
+        statusCode: 400,
+        message: 'Phone number already exists.'
+      });
+    }
+
+    // 3. Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 3. Generate userId and refferalCode (user's own code)
-    // const userId = generateUserId();
+    // 4. Generate referral code
     const refferalCode = generateReferralCode();
 
-    // 4. Insert new user
     let userId;
 
-    if (!isEmailVerify && isEmailVerify !== undefined) {
-      // update existing user → NO userId needed
-      const values = [userName, hashedPassword, refferedCode || null, refferalCode, email];
-      await client.query(userQueries.updateExistingUser, values);
+    // 5. Update existing unverified user or insert new user
+    if (userExists) {
+      const values = [
+        hashedPassword,
+        refferedCode || null,
+        refferalCode,
+        phoneStr,
+        iso,
+        passcodeStr,
+        normalizedEmail
+      ];
 
+      const updatedUser = await client.query(
+        userQueries.updateExistingUser,
+        values
+      );
+
+      userId = updatedUser.rows[0]?.userId;
+
+      if (!userId) {
+        throw new Error('Unable to update existing unverified user.');
+      }
     } else {
-      // new user → generate ID
-      const userIdRes = await client.query(`SELECT nextval('user_id_seq')`);
-      userId = userIdRes.rows[0].nextval;
+      // Generate new user ID
+      const userIdRes = await client.query(
+        `SELECT nextval('user_id_seq') AS "userId";`
+      );
 
-      const values = [userId, userName, email, hashedPassword, refferedCode || null, refferalCode];
+      userId = userIdRes.rows[0].userId;
+
+      const values = [
+        userId,
+        normalizedEmail,
+        hashedPassword,
+        refferedCode || null,
+        refferalCode,
+        phoneStr,
+        iso,
+        passcodeStr
+      ];
+
       await client.query(userQueries.insertUser, values);
     }
-    // get inserted user if needed: insertRes.rows[0]
 
-    // 5. If referral code provided, walk up to 3 generations
+    // 6. Update referral generations (first to sixth)
     if (refferedCode) {
-      // currentReferralCode starts as the code provided in payload (the immediate referrer's code)
       let currentReferralCode = refferedCode;
 
-      // array of append queries indexed by generation: 0 -> firstGen, 1 -> secondGen, 2 -> thirdGen
       const appendQueries = [
         userQueries.appendFirstGen,
         userQueries.appendSecondGen,
         userQueries.appendThirdGen,
         userQueries.appendFourthGen,
-        userQueries.appendFifthGen
+        userQueries.appendFifthGen,
+        userQueries.appendSixthGen
       ];
 
-      for (let gen = 0; gen < 5; gen++) {
+      for (const appendQuery of appendQueries) {
         if (!currentReferralCode) break;
 
-        // fetch the user who owns this referral code, alias returns lowercase keys
-        const refRes = await client.query(userQueries.getUserByReferralCode, [currentReferralCode]);
+        // Find the user who owns this referral code
+        const refRes = await client.query(
+          userQueries.getUserByReferralCode,
+          [currentReferralCode]
+        );
 
-        if (!refRes.rows.length) break; // no more ancestors
+        if (!refRes.rows.length) break;
 
-        const refRow = refRes.rows[0]; // has keys: userid, refferedcode, refferalcode
+        const refRow = refRes.rows[0];
 
-        // Append new userId to appropriate generation column of the ancestor (use text version)
-        await client.query(appendQueries[gen], [String(userId), refRow.userid]);
+        // Add new user ID to the appropriate generation
+        await client.query(
+          appendQuery,
+          [String(userId), refRow.userid]
+        );
 
-        // prepare for next iteration: walk up one level using this ancestor's refferedcode
+        // Move to the next ancestor
         currentReferralCode = refRow.refferedcode || null;
       }
     }
-    // let emailSucess = await emailVerify(email);
-    // if(emailSucess.statusCode !== 200){
-    //   await client.query('ROLLBACK');
-    //   return  res.status(500).json({ statusCode: 500, message: "Failed" });
-    // }
 
-    // Commit transaction
+    // 7. Commit transaction
     await client.query('COMMIT');
+    transactionStarted = false;
+
     return res.status(201).json({
       statusCode: 201,
-      message: "User registered successfully!",
+      message: 'User registered successfully!',
       data: {
         userId,
-        userName,
-        email,
-        refferalCode: refferalCode,
+        email: normalizedEmail,
+        phone: phoneStr,
+        countryIso: iso,
+        refferalCode,
         refferedCode: refferedCode || null,
         profilePic: 1
-      },
+      }
     });
 
   } catch (err) {
-    await client.query('ROLLBACK');
-    console.error("Error registering user:", err);
-    return res.status(500).json({ statusCode: 500, message: "Internal Server Error" });
+    if (transactionStarted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Registration rollback failed:', rollbackError);
+      }
+    }
+
+    console.error('Error registering user:', err);
+
+    return res.status(500).json({
+      statusCode: 500,
+      message: 'Internal Server Error'
+    });
+
   } finally {
     client.release();
   }

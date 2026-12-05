@@ -29,6 +29,7 @@ import { convertEarningsToDeposit } from "../controllers/convertEarningsToDeposi
 import { verifyToken } from "../middleware/verifyToken.js";
 import { verifyAdmin } from "../middleware/verifyAdmin.js";
 import { loginLimiter, otpLimiter, withdrawLimiter, generalLimiter } from "../middleware/rateLimiter.js";
+import { submitKycRequest } from "../controllers/kycController.js";
 
 const router = express.Router();
 
@@ -54,7 +55,7 @@ router.post("/purchaseNow", checkMaintenance, verifyToken, checkActiveUser, purc
 router.post("/activateGame", checkMaintenance, verifyToken, checkActiveUser, activateGame);
 router.post("/change-password", verifyToken, checkActiveUser, changePassword);
 router.post("/create-payin", checkMaintenance, verifyToken, createPayin);
-
+router.post("/submitKycRequest", checkMaintenance, verifyToken, checkActiveUser, submitKycRequest)
 // ── ADMIN ROUTES ──
 router.post("/adminUpdate", verifyToken, verifyAdmin, adminUpdateController);
 router.get("/getAdminData", verifyToken, verifyAdmin, getAdminData);

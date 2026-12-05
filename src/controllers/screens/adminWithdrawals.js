@@ -8,9 +8,11 @@ export const adminWithdrawals = async () => {
         w."userId",
         w."withdrawId",
         w."amount",
-        w."withdrawAddress" AS wallet,
+        w."withdrawAddress",
         w."status",
-        u."userName" AS user
+        u."userId",
+        u.phone,
+        u.country_iso
       FROM users.withdrawals w
       LEFT JOIN users.userDetails u ON w."userId" = u."userId"
     `);
@@ -23,11 +25,13 @@ export const adminWithdrawals = async () => {
       const total = Number((amount - charge).toFixed(2));
 
       return {
-        user: row.user || "Unknown",
+        userId: row.userId || "Unknown",
         amount,
         charge,
         total,
-        wallet: row.wallet || "N/A",
+        countryCode: row.country_iso,
+        phone: row.phone,
+        withdrawAddress: row.withdrawAddress || "N/A",
         withdrawId: row.withdrawId,
         status: row.status || "processing"
       };

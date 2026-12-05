@@ -78,7 +78,7 @@ export const withdrawController = async (req, res) => {
     );
 
     // 4️⃣ Insert withdrawal record
-    const withdrawId = uuidv4();
+    const withdrawId = `WD${Date.now()}`;
 
     await client.query(walletQueries.insertWithdrawal, [userId, withdrawAmount, withdrawId,withdrawAddress]);
 
@@ -87,7 +87,7 @@ export const withdrawController = async (req, res) => {
     return res.status(200).json({
       statusCode: 200,
       message: "Withdraw Successfully",
-      data: { remainingBalance }
+      data: { remainingBalance,withdrawId,withdrawAddress}
     });
   } catch (error) {
     await client.query("ROLLBACK");

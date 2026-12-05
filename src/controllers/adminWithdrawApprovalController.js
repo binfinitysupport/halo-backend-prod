@@ -28,10 +28,10 @@ export const adminWithdrawApprovalController = async (req, res) => {
     const withdrawal = withdrawRes.rows[0];
 
     // 2️⃣ If status is "Approve"
-    if (status === "Approve") {
+    if (status === "paid") {
       await client.query(
         `UPDATE users.withdrawals 
-         SET status = 'success', timestamp = NOW() 
+         SET status = 'paid', timestamp = NOW() 
          WHERE "withdrawId" = $1`,
         [withdrawId]
       );
@@ -45,11 +45,11 @@ export const adminWithdrawApprovalController = async (req, res) => {
     }
 
     // 3️⃣ If status is "Reject"
-    if (status === "Reject") {
+    if (status === "rejected") {
       // ✅ Update withdrawal status to "Rejected"
       await client.query(
         `UPDATE users.withdrawals 
-         SET status = 'Rejected', timestamp = NOW() 
+         SET status = 'rejected', timestamp = NOW() 
          WHERE "withdrawId" = $1`,
         [withdrawId]
       );
