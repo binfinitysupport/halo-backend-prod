@@ -82,9 +82,9 @@ export const adminTransactionAvengers = async (req, res) => {
 
     await pool.query(
       `INSERT INTO users.rewards
-           ("receiverUserId","receiverEmail","senderUserId","commission","senderEmail","discription")
-           VALUES ($1,$2,$3,$4,$5,$6)`,
-      [user.userId, email, "100010", truncatedAmt, "admin@gmail.com", discription]
+           ("receiverUserId","receiverEmail","senderUserId","commission","senderEmail","discription","adjustMentWallet")
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [user.userId, email, "100010", truncatedAmt, "admin@gmail.com", discription, screen]
     )
 
     return res.status(200).json({
