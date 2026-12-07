@@ -8,7 +8,7 @@ export const activateGame = async (req, res) => {
   if (!userId || !level || !server) {
     return res.status(400).json({
       statusCode: 400,
-      message: "userId and level are required",
+      message: "userId, level and server are required",
     });
   }
 
@@ -26,13 +26,13 @@ export const activateGame = async (req, res) => {
         activationColumn: "firstLevelActivatedTime",
       },
       Level2: {
-        amount: 210,
+        amount: 230,
         rate: 1.8,
         platformFee: 1,
         activationColumn: "secondLevelActivatedTime",
       },
       Level3: {
-        amount: 480,
+        amount: 540,
         rate: 2,
         platformFee: 1,
         activationColumn: "thirdLevelActivatedTime",
@@ -49,6 +49,7 @@ export const activateGame = async (req, res) => {
 
     if (!selectedLevel) {
       await client.query("ROLLBACK");
+
       return res.status(400).json({
         statusCode: 400,
         message: "Invalid level",
@@ -76,6 +77,7 @@ export const activateGame = async (req, res) => {
 
     if (walletRes.rowCount === 0) {
       await client.query("ROLLBACK");
+
       return res.status(404).json({
         statusCode: 404,
         message: "Wallet not found",
@@ -84,36 +86,84 @@ export const activateGame = async (req, res) => {
 
     const wallet = walletRes.rows[0];
 
-    const dbLevel = wallet.userLevel;
+    // 3. Calculate total frozen amount from activated levels
+    const frozenAmounts = {
+      Level1: 70,
+      Level2: 230,
+      Level3: 540,
+      Level4: 1100,
+    };
 
-    // 3. Check sufficient balance FIRST
-    const availableBalance =
+    const activationLevels = [
+      {
+        level: "Level1",
+        column: "firstLevelActivatedTime",
+      },
+      {
+        level: "Level2",
+        column: "secondLevelActivatedTime",
+      },
+      {
+        level: "Level3",
+        column: "thirdLevelActivatedTime",
+      },
+      {
+        level: "Level4",
+        column: "fourthLevelActivatedTime",
+      },
+    ];
+
+    let frozenAmount = 0;
+
+    for (const item of activationLevels) {
+      if (wallet[item.column]) {
+        frozenAmount += frozenAmounts[item.level];
+      }
+    }
+
+    // 4. Calculate available balance
+    const totalBalance =
       Number(wallet.deposits || 0) +
       Number(wallet.adminWallet || 0);
 
+    const availableBalance = roundToTwoDecimals(
+      totalBalance - frozenAmount
+    );
+
+    // 5. Check sufficient balance
     if (availableBalance < selectedLevel.amount) {
       await client.query("ROLLBACK");
 
       return res.status(400).json({
         statusCode: 400,
-        message: `Insufficient balance! Minimum ${selectedLevel.amount} required for ${level}.`,
+        message: `Insufficient balance! Available balance is ${availableBalance}. Minimum ${selectedLevel.amount} required for ${level}.`,
         data: {
+          totalBalance,
+          frozenAmount,
           availableBalance,
           requiredAmount: selectedLevel.amount,
+          shortfall: roundToTwoDecimals(
+            selectedLevel.amount - availableBalance
+          ),
         },
       });
     }
 
-    // 4. Check selected level's 24-hour cooldown
-    const previousActivation = wallet[selectedLevel.activationColumn];
+    // 6. Check selected level's 24-hour cooldown
+    const previousActivation =
+      wallet[selectedLevel.activationColumn];
 
     const nowTimestamp = Date.now();
 
     if (previousActivation) {
-      const lastActivation = new Date(Number(previousActivation));
+      const lastActivation = new Date(
+        Number(previousActivation)
+      );
+
       const now = new Date(nowTimestamp);
 
-      const diff = (now - lastActivation) / (1000 * 60 * 60);
+      const diff =
+        (now - lastActivation) / (1000 * 60 * 60);
 
       if (diff < 24) {
         await client.query("ROLLBACK");
@@ -125,30 +175,32 @@ export const activateGame = async (req, res) => {
       }
     }
 
-    // 5. Fixed purchase amount
+    // 7. Fixed purchase amount
     const purchaseAmount = selectedLevel.amount;
 
-    // 6. Calculate total commission BEFORE platform fee
+    // 8. Calculate total commission BEFORE platform fee
     const TotalIncome = roundToTwoDecimals(
       (purchaseAmount * selectedLevel.rate) / 100
     );
 
-    // 7. Calculate platform fee ONLY on user's direct commission
+    // 9. Calculate platform fee ONLY on user's direct commission
     const platformFee = roundToTwoDecimals(
       (TotalIncome * selectedLevel.platformFee) / 100
     );
 
-    // 8. User income AFTER platform fee
+    // 10. User income AFTER platform fee
     const userIncome = roundToTwoDecimals(
       TotalIncome - platformFee
     );
 
     const userShare = userIncome;
 
-    // 9. Fetch user referral details
+    // 11. Fetch user referral details
     const meRes = await client.query(
       `
-        SELECT "refferedCode", "email"
+        SELECT
+          "refferedCode",
+          "email"
         FROM users.userDetails
         WHERE "userId" = $1
       `,
@@ -167,7 +219,7 @@ export const activateGame = async (req, res) => {
     const senderEmail = meRes.rows[0].email || null;
     let currentCode = meRes.rows[0].refferedCode || null;
 
-    // 10. Fetch six generations
+    // 12. Fetch six generations
     const uplines = [];
 
     const getByReferralCode = `
@@ -202,13 +254,13 @@ export const activateGame = async (req, res) => {
       currentCode = user.refferedCode || null;
     }
 
-    // 11. Six-generation commission percentages
+    // 13. Six-generation commission percentages
     const genPercents = {
       1: 8,
       2: 4,
       3: 3,
       4: 2,
-      5: 2,
+      5: 1,
       6: 1,
     };
 
@@ -220,63 +272,62 @@ export const activateGame = async (req, res) => {
       );
     });
 
-    // 12. Update user's wallet and selected level activation time
-    const levelTimeColumns = {
-      Level1: "firstLevelActivatedTime",
-      Level2: "secondLevelActivatedTime",
-      Level3: "thirdLevelActivatedTime",
-      Level4: "fourthLevelActivatedTime",
-    };
+    // 14. Update user's wallet and selected level activation time
+    const levelTimeColumn =
+      selectedLevel.activationColumn;
 
-    const levelTimeColumn = levelTimeColumns[level];
-
-    const today = new Date().toLocaleDateString("en-CA", {
-      timeZone: "Asia/Kolkata",
-    });
+    const today = new Date().toLocaleDateString(
+      "en-CA",
+      {
+        timeZone: "Asia/Kolkata",
+      }
+    );
 
     await client.query(
       `
-    UPDATE users.wallets
-    SET
-      "earnings" = COALESCE("earnings", 0) + $1,
-      "totalCommission" = COALESCE("totalCommission", 0) + $1,
+        UPDATE users.wallets
+        SET
+          "earnings" = COALESCE("earnings", 0) + $1,
+          "totalCommission" = COALESCE("totalCommission", 0) + $1,
 
-      "userTodaysCommission" =
-        CASE
-          WHEN "commissionUpdatedDate" = $4::DATE
-          THEN COALESCE("userTodaysCommission", 0) + $1
-          ELSE $1
-        END,
+          "userTodaysCommission" =
+            CASE
+              WHEN "commissionUpdatedDate" = $4::DATE
+              THEN COALESCE("userTodaysCommission", 0) + $1
+              ELSE $1
+            END,
 
-      "commissionUpdatedDate" = $4::DATE,
-      "lastActivatedAt" = $2,
-      "${levelTimeColumn}" = $2
+          "commissionUpdatedDate" = $4::DATE,
+          "lastActivatedAt" = $2,
+          "${levelTimeColumn}" = $2
 
-    WHERE "userId" = $3
-  `,
+        WHERE "userId" = $3
+      `,
       [userShare, nowTimestamp, userId, today]
     );
 
-    // 13. Insert user's direct commission into rewards
-    const orderId = `ORD${Math.floor(100000 + Math.random() * 900000)}`;
+    // 15. Insert user's direct commission into rewards
+    const orderId = `ORD${Math.floor(
+      100000 + Math.random() * 900000
+    )}`;
 
     await client.query(
       `
-    INSERT INTO users.rewards
-    (
-      "receiverUserId",
-      "receiverEmail",
-      "senderUserId",
-      "commission",
-      "platformFee",
-      "senderEmail",
-      "discription",
-      "userLevel",
-      "server",
+        INSERT INTO users.rewards
+        (
+          "receiverUserId",
+          "receiverEmail",
+          "senderUserId",
+          "commission",
+          "platformFee",
+          "senderEmail",
+          "discription",
+          "userLevel",
+          "server",
       "orderId"
-    )
+        )
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-  `,
+      `,
       [
         userId,
         senderEmail,
@@ -286,12 +337,12 @@ export const activateGame = async (req, res) => {
         senderEmail,
         "AGS Quantization Income",
         level,
-        server || null,
+        server,
         orderId,
       ]
     );
 
-    // 14. Distribute six-generation commissions
+    // 16. Distribute six-generation commissions
     const genColumns = {
       1: '"firstGenCommission"',
       2: '"secondGenCommission"',
@@ -324,19 +375,19 @@ export const activateGame = async (req, res) => {
       if (update.rowCount > 0) {
         await client.query(
           `
-    INSERT INTO users.rewards
-    (
-      "receiverUserId",
-      "receiverEmail",
-      "senderUserId",
-      "commission",
-      "platformFee",
-      "senderEmail",
-      "discription",
+            INSERT INTO users.rewards
+            (
+              "receiverUserId",
+              "receiverEmail",
+              "senderUserId",
+              "commission",
+              "platformFee",
+              "senderEmail",
+              "discription",
       "userLevel"
-    )
+            )
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-  `,
+          `,
           [
             up.userId,
             up.email,
@@ -351,7 +402,7 @@ export const activateGame = async (req, res) => {
       }
     }
 
-    // 15. Get updated wallet activation timestamps
+    // 17. Get updated wallet activation timestamps
     const updatedWalletRes = await client.query(
       `
         SELECT
@@ -373,7 +424,7 @@ export const activateGame = async (req, res) => {
 
     await client.query("COMMIT");
 
-    // 16. Final response
+    // 18. Final response
     return res.status(200).json({
       statusCode: 200,
       message: "success",
@@ -389,7 +440,7 @@ export const activateGame = async (req, res) => {
           updatedWallet.fourthLevelActivatedTime,
         TotalIncome,
         userIncome,
-        orderId
+        orderId,
       },
     });
 

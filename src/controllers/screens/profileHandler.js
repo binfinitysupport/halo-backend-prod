@@ -1,11 +1,11 @@
 
 import { pool } from "../../db.js";
-import { avengersQueries, userQueries } from "../../helpers/queries.js";
+import { avengersQueries, userQueries, adminQueries } from "../../helpers/queries.js";
 
 export const profileHandler = async (userId) => {
   try {
     const userResult = await pool.query(userQueries.getUserById, [userId]);
-
+    const adminData = await pool.query(adminQueries.getMaster);
     if (userResult.rows.length === 0) {
       return {
         statusCode: 404,
@@ -15,7 +15,7 @@ export const profileHandler = async (userId) => {
     }
 
     const user = userResult.rows[0];
-
+    const admin = adminData.rows[0];
     const [earningsResult, kycResult] = await Promise.all([
       pool.query(avengersQueries.getProfileEarnings, [userId]),
       pool.query(avengersQueries.getKycData, [userId]),
@@ -33,7 +33,9 @@ export const profileHandler = async (userId) => {
         userId: user.userId,
         todaysEarnings: Number(earnings.todaysEarnings || 0),
         cumulativeIncome: Number(earnings.cumulativeIncome || 0),
-
+        telegramLinkOne:admin.telegramLinkOne,
+        telegramLinkTwo:admin.telegramLinkTwo,
+        telegramLinkThree:admin.telegramLinkThree,
         kycData: kyc
           ? {
               id: kyc.id,
