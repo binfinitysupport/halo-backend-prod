@@ -47,7 +47,12 @@ export const handleHistoryScreen = async (userId) => {
       day: "2-digit",
     }).format(new Date());
 
+    // Today's earnings in IST (exclude Welcome Bonus)
     const todaysEarnings = rewardsResult.rows.reduce((total, reward) => {
+      if (reward.discription === "Welcome Bonus") {
+        return total;
+      }
+
       const rewardDate = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Kolkata",
         year: "numeric",
@@ -62,7 +67,19 @@ export const handleHistoryScreen = async (userId) => {
 
     // Cumulative earnings
     const cumulativeEarnings = rewardsResult.rows.reduce(
-      (total, reward) => total + Number(reward.amount || 0),
+      (total, reward) => {
+        // Exclude admin rewards
+        if (reward.senderEmail === "admin@gmail.com") {
+          return total;
+        }
+
+        // Count only 1.50 from Welcome Bonus
+        if (reward.discription === "Welcome Bonus") {
+          return total + 1.5;
+        }
+
+        return total + Number(reward.amount || 0);
+      },
       0
     );
 

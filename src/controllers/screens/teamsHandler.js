@@ -94,12 +94,14 @@ export const getTeamsData = async (userId, isAdmin) => {
       day: "2-digit",
     }).format(new Date());
 
-    // 6. Fetch users, wallets, rewards and today's deposits
+    // 6. Fetch users, wallets, rewards,
+    // today's deposits and total paid deposits
     const [
       detailsRes,
       walletsRes,
       rewardsRes,
       todayDepositsRes,
+      paidDepositsRes,
     ] = await Promise.all([
       pool.query(
         userQueries.getUsersDetailsByIds,
@@ -119,6 +121,11 @@ export const getTeamsData = async (userId, isAdmin) => {
       pool.query(
         userQueries.getTodayDepositorsByIds,
         [allGenUserIds, todayIST]
+      ),
+
+      pool.query(
+        userQueries.getPaidDepositsTotalByUserIds,
+        [allGenUserIds]
       ),
     ]);
 
@@ -240,11 +247,10 @@ export const getTeamsData = async (userId, isAdmin) => {
       0
     );
 
-    // Total deposits made by all six generations
-    const totalPartnerDeposits = wallets.reduce(
-      (total, wallet) =>
-        total + Number(wallet.deposits || 0),
-      0
+    // Total actual paid deposits from all six generations
+    // Excludes admin-added wallet credits
+    const totalPartnerDeposits = Number(
+      paidDepositsRes.rows[0]?.totalPartnerDeposits || 0
     );
 
     // 11. Build team list for all six generations
@@ -275,6 +281,7 @@ export const getTeamsData = async (userId, isAdmin) => {
             userId: user.userId,
             phone: user.phone,
             registeredAt: user.created_at,
+            isDeposited: user.isDeposited,
             userLevel: wallet?.userLevel ?? null,
             depositAmount: Number(
               wallet?.deposits || 0

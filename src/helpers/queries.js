@@ -411,6 +411,13 @@ getTodayDepositorsByIds: `
   FROM users.deposits
   WHERE "userId" = ANY($1::TEXT[])
     AND ("timestamp" AT TIME ZONE 'Asia/Kolkata')::DATE = $2::DATE;
+`,
+getPaidDepositsTotalByUserIds: `
+  SELECT
+    COALESCE(SUM("amount"), 0) AS "totalPartnerDeposits"
+  FROM users.deposits
+  WHERE "userId" = ANY($1::varchar[])
+    AND "status" = 'paid';
 `
 };
 
@@ -462,7 +469,8 @@ export const avengersQueries = {
     COALESCE(
       SUM(
         CASE
-          WHEN ("createdAt" AT TIME ZONE 'Asia/Kolkata')::DATE =
+          WHEN "senderEmail" <> 'admin@gmail.com'
+           AND ("createdAt" AT TIME ZONE 'Asia/Kolkata')::DATE =
                (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE
           THEN "commission"
           ELSE 0
@@ -471,7 +479,16 @@ export const avengersQueries = {
       0
     ) AS "todaysEarnings",
 
-    COALESCE(SUM("commission"), 0) AS "cumulativeIncome"
+    COALESCE(
+      SUM(
+        CASE
+          WHEN "senderEmail" <> 'admin@gmail.com'
+          THEN "commission"
+          ELSE 0
+        END
+      ),
+      0
+    ) AS "cumulativeIncome"
 
   FROM users.rewards
   WHERE "receiverUserId" = $1;

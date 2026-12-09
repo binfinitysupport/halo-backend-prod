@@ -84,7 +84,7 @@ export const Dashboard = async () => {
               ELSE 0
             END
           FROM users.rewards
-          WHERE "discription" = 'AGS Quantization Income'
+          WHERE "discription" = 'Infinity Game Income'
         ) AS "platformFeePercentage",
 
         -- 9. Active users today (IST)
@@ -93,7 +93,7 @@ export const Dashboard = async () => {
           SELECT COUNT(DISTINCT "senderUserId")
           FROM users.rewards
           WHERE
-            "discription" = 'AGS Quantization Income'
+            "discription" = 'Infinity Game Income'
             AND
             ("createdAt" AT TIME ZONE 'Asia/Kolkata')::DATE =
             (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE
@@ -105,7 +105,7 @@ export const Dashboard = async () => {
           SELECT COUNT(DISTINCT "senderUserId")
           FROM users.rewards
           WHERE
-            "discription" = 'AGS Quantization Income'
+            "discription" = 'Infinity Game Income'
             AND
             ("createdAt" AT TIME ZONE 'Asia/Kolkata')::DATE =
             (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE - 1

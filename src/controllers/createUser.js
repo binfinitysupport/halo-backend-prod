@@ -84,7 +84,7 @@ export const registerUser = async (req, res) => {
 
       return res.status(400).json({
         statusCode: 400,
-        message: 'Registration could not be completed.'
+        message: 'Email already exist.'
       });
     }
 
@@ -100,7 +100,7 @@ export const registerUser = async (req, res) => {
 
       return res.status(400).json({
         statusCode: 400,
-        message: 'Registration could not be completed.'
+        message: 'Phone number already exist.'
       });
     }
 

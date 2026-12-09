@@ -335,7 +335,7 @@ export const activateGame = async (req, res) => {
         userShare,
         platformFee,
         senderEmail,
-        "AGS Quantization Income",
+        "Infinity Game Income",
         level,
         server,
         orderId,
