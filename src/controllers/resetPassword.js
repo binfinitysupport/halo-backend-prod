@@ -197,3 +197,59 @@ export const changePassword = async (req, res) => {
     });
   }
 };
+
+
+export const adminChangePassword = async (req, res) => {
+  try {
+    const { userId, password } = req.body;
+
+    // 1. Basic validation
+    if (!userId || !password) {
+      return res.status(400).json({
+        statusCode: 400,
+        message: "User ID and password are required",
+        data: null,
+      });
+    }
+
+    // 2. Check if user exists
+    const userResult = await pool.query(
+      userQueries.getUserById,
+      [userId]
+    );
+
+    if (userResult.rows.length === 0) {
+      return res.status(400).json({
+        statusCode: 400,
+        message: "User not found",
+        data: null,
+      });
+    }
+
+    // 3. Hash new password
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    // 4. Update password
+    await pool.query(
+      userQueries.updateUserPassword,
+      [hashedPassword, userId]
+    );
+
+    return res.status(200).json({
+      statusCode: 200,
+      message: "Password Changed Successfully",
+      data: {
+        userId: userResult.rows[0].userId,
+      },
+    });
+
+  } catch (error) {
+    console.error("Admin Change Password Error:", error);
+
+    return res.status(500).json({
+      statusCode: 500,
+      message: "Internal Server Error",
+      data: null,
+    });
+  }
+};

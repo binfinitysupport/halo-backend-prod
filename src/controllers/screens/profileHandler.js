@@ -36,6 +36,7 @@ export const profileHandler = async (userId) => {
         telegramLinkOne:admin.telegramLinkOne,
         telegramLinkTwo:admin.telegramLinkTwo,
         telegramLinkThree:admin.telegramLinkThree,
+        telegramLinkFour:admin.telegramLinkFour,
         kycData: kyc
           ? {
               id: kyc.id,

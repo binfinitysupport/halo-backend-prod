@@ -442,6 +442,7 @@ export const adminQueries = {
       "telegramLinkOne",
       "telegramLinkTwo",
       "telegramLinkThree",
+      "telegramLinkFour",
       "minimumDeposit",
       "minimumWithdrawal",
       "maintenanceDuration"
@@ -469,9 +470,15 @@ export const avengersQueries = {
     COALESCE(
       SUM(
         CASE
-          WHEN "senderEmail" <> 'admin@gmail.com'
-           AND ("createdAt" AT TIME ZONE 'Asia/Kolkata')::DATE =
-               (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE
+          WHEN (
+            "senderEmail" <> 'admin@gmail.com'
+            OR (
+              "senderEmail" = 'admin@gmail.com'
+              AND "adjustMentWallet" = 'Withdraw'
+            )
+          )
+          AND ("createdAt" AT TIME ZONE 'Asia/Kolkata')::DATE =
+              (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE
           THEN "commission"
           ELSE 0
         END
@@ -483,6 +490,10 @@ export const avengersQueries = {
       SUM(
         CASE
           WHEN "senderEmail" <> 'admin@gmail.com'
+            OR (
+              "senderEmail" = 'admin@gmail.com'
+              AND "adjustMentWallet" = 'Withdraw'
+            )
           THEN "commission"
           ELSE 0
         END
@@ -556,6 +567,7 @@ getKycData: `
       "telegramLinkOne",
       "telegramLinkTwo",
       "telegramLinkThree",
+      "telegramLinkFour",
       "gameLink",
       "homeText1",
       "homeText2"
@@ -689,6 +701,7 @@ export const historyQueries = {
       "senderUserId",
       "senderEmail",
       "discription",
+      "adjustMentWallet",
       "userLevel",
       "server"
     FROM users.rewards
@@ -698,7 +711,8 @@ export const historyQueries = {
   getWalletAssets: `
   SELECT
     COALESCE("deposits", 0) AS "deposits",
-    COALESCE("earnings", 0) AS "earnings"
+    COALESCE("earnings", 0) AS "earnings",
+    COALESCE("adminWallet", 0) AS "adminWallet"
   FROM users.wallets
   WHERE "userId" = $1;
 `,

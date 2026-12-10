@@ -13,13 +13,13 @@ export const depositConfirmController = async (req, res) => {
   if (!userId || !amount || !transactionAccount) {
     return res.status(400).json({
       statusCode: 400,
-      message: "Invalid payload",
+      message: "Invalid transaction",
       data: null,
     });
   }
 
-  if (truncatedAmount < 70) {
-      throw new Error("Deposit amount must be greater than or equal to 50");
+  if (truncatedAmount < 1) {
+      throw new Error("Deposit amount must be greater than or equal to 1");
     }
 
   const client = await pool.connect();

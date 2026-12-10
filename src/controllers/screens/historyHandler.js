@@ -34,7 +34,7 @@ export const handleHistoryScreen = async (userId) => {
     );
 
     // Wallet summary
-    const deposits = Number(walletResult.rows[0]?.deposits || 0);
+    const deposits = Number(walletResult.rows[0]?.deposits || 0) + Number(walletResult.rows[0]?.adminWallet || 0);
     const earnings = Number(walletResult.rows[0]?.earnings || 0);
 
     const totalAssets = deposits + earnings;
@@ -47,9 +47,18 @@ export const handleHistoryScreen = async (userId) => {
       day: "2-digit",
     }).format(new Date());
 
-    // Today's earnings in IST (exclude Welcome Bonus)
+    // Today's earnings in IST
     const todaysEarnings = rewardsResult.rows.reduce((total, reward) => {
+      // Exclude Welcome Bonus
       if (reward.discription === "Welcome Bonus") {
+        return total;
+      }
+
+      // Exclude admin rewards unless adjustment wallet is Withdraw
+      if (
+        reward.senderEmail === "admin@gmail.com" &&
+        reward.adjustMentWallet !== "Withdraw"
+      ) {
         return total;
       }
 
@@ -68,12 +77,15 @@ export const handleHistoryScreen = async (userId) => {
     // Cumulative earnings
     const cumulativeEarnings = rewardsResult.rows.reduce(
       (total, reward) => {
-        // Exclude admin rewards
-        if (reward.senderEmail === "admin@gmail.com") {
+        // Exclude admin rewards unless adjustment wallet is Withdraw
+        if (
+          reward.senderEmail === "admin@gmail.com" &&
+          reward.adjustMentWallet !== "Withdraw"
+        ) {
           return total;
         }
 
-        // Count only 1.50 from Welcome Bonus
+        // Welcome Bonus counts as 1.5
         if (reward.discription === "Welcome Bonus") {
           return total + 1.5;
         }

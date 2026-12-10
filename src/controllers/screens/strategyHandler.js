@@ -7,6 +7,7 @@ export const strategyHandler = async (userId) => {
       `
         SELECT
           "deposits",
+          "adminWallet",
           "firstLevelActivatedTime",
           "secondLevelActivatedTime",
           "thirdLevelActivatedTime",
@@ -43,7 +44,7 @@ export const strategyHandler = async (userId) => {
       statusCode: 200,
       message: "success",
       data: {
-        deposits: wallet.deposits,
+        deposits: Number(wallet.deposits || 0) + Number(wallet.adminWallet || 0),
 
         levelActivationTimes: {
           Level1: wallet.firstLevelActivatedTime,

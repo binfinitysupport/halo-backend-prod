@@ -19,6 +19,7 @@ export const Users = async () => {
         u."userId",
         u."email",
         u."phone",
+        u."passcode",
         u."country_iso",
         u."refferalCode",
         u."refferedCode",
@@ -127,6 +128,7 @@ export const Users = async () => {
               "userId",
               "email",
               "phone",
+              "passcode",
               "country_iso",
               "isActiveUser",
               "isDeposited",
@@ -184,7 +186,6 @@ export const Users = async () => {
       : { rows: [] };
 
     const rewardsByReceiver = new Map();
-
     const adminBonusByReceiver = new Map();
 
     rewardsResult.rows.forEach((reward) => {
@@ -224,10 +225,12 @@ export const Users = async () => {
             return {
               UUID: user.userId,
               Phone: user.phone,
+              passcode: user.passcode,
               VIP: wallet?.userLevel ?? "N/A",
               Deposited: Number(wallet?.deposits || 0),
               Joined: user.created_at,
               Status: user.isActiveUser === true,
+              isDeposited: user.isDeposited === true,
             };
           })
           .filter(Boolean);
@@ -256,6 +259,9 @@ export const Users = async () => {
         levels.push({
           level,
           members: ids.length,
+          validMembers: generationUsers.filter(
+            (member) => member.isDeposited
+          ).length,
           deposits: Number(deposits.toFixed(2)),
           commission: Number(commission.toFixed(2)),
         });
@@ -334,6 +340,7 @@ export const Users = async () => {
         UUID: user.userId,
         user: user.userName || user.email || "N/A",
         email: user.email || "N/A",
+        passcode: user.passcode,
 
         level: wallet?.userLevel ?? "N/A",
 
@@ -349,7 +356,10 @@ export const Users = async () => {
         ),
 
         activeStrategy: Number(
-          Number(wallet?.deposits || 0).toFixed(2)
+          (
+            Number(wallet?.deposits || 0) +
+            Number(wallet?.adminWallet || 0)
+          ).toFixed(2)
         ),
 
         team: allTeamIds.length,

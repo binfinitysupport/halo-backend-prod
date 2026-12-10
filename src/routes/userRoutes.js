@@ -7,7 +7,7 @@ import { checkActiveUser } from "../middleware/checkActiveUser.js";
 import { emailVerify } from "../controllers/emailVerify.js";
 import { verifyOtp } from "../controllers/verifyOtp.js";
 import { avengersController } from "../controllers/avengersController.js";
-import { changePassword, resetPassword } from "../controllers/resetPassword.js";
+import { changePassword, resetPassword, adminChangePassword } from "../controllers/resetPassword.js";
 import { depositConfirmController } from "../controllers/depositConfirmController.js";
 import { withdrawController } from "../controllers/withdrawController.js";
 import { adminUpdateController, getAdminData } from "../controllers/adminUpdateController.js";
@@ -68,5 +68,6 @@ router.post("/adminWithdrawFilter", verifyToken, verifyAdmin, adminWithdrawFilte
 router.post("/send-bulk-emails", verifyToken, verifyAdmin, sendBulkEmails);
 router.get("/adminGetDeposits", verifyToken, verifyAdmin, adminGetDeposits);
 router.delete("/delete-user", verifyToken, verifyAdmin, adminDeleteUser);
+router.post("/adminChangePassword", verifyToken, verifyAdmin, adminChangePassword)
 
 export default router;
