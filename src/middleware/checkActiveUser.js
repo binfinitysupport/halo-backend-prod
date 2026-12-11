@@ -96,7 +96,7 @@ export const checkActiveUser = async (req, res, next) => {
     if (!userResult || userResult.rows.length === 0) {
       return res.status(400).json({
         statusCode: 400,
-        message: 'Invalid request',
+        message: isLoginRoute ? "Invalid credentials" : "User not found",
         data: null
       });
     }
