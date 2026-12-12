@@ -4,6 +4,7 @@ import { pool } from "../db.js";
 import dotenv from "dotenv";
 import { depositQueries } from "../helpers/queries.js";
 import { roundToTwoDecimals, addReverseFee } from "../utils/math.js";
+
 dotenv.config();
 
 // CONFIG
@@ -15,20 +16,29 @@ const OXAPAY_API_BASE = "https://api.oxapay.com/v1/payment";
  */
 const upsertPayin = async (track_id, data) => {
   const client = await pool.connect();
+
   try {
     const res = await client.query(
       `INSERT INTO users.payments (
-     track_id, address, network, amount, memo, status, oxa_response, created_at, updated_at
-   ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
-   ON CONFLICT (track_id) DO UPDATE SET
-     address = COALESCE(EXCLUDED.address, users.payments.address),
-     network = COALESCE(EXCLUDED.network, users.payments.network),
-     amount = COALESCE(EXCLUDED.amount, users.payments.amount),
-     memo = COALESCE(EXCLUDED.memo, users.payments.memo),
-     status = COALESCE(EXCLUDED.status, users.payments.status),
-     oxa_response = COALESCE(EXCLUDED.oxa_response, users.payments.oxa_response),
-     updated_at = NOW()
-   RETURNING *`,
+        track_id,
+        address,
+        network,
+        amount,
+        memo,
+        status,
+        oxa_response,
+        created_at,
+        updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+      ON CONFLICT (track_id) DO UPDATE SET
+        address = COALESCE(EXCLUDED.address, users.payments.address),
+        network = COALESCE(EXCLUDED.network, users.payments.network),
+        amount = COALESCE(EXCLUDED.amount, users.payments.amount),
+        memo = COALESCE(EXCLUDED.memo, users.payments.memo),
+        status = COALESCE(EXCLUDED.status, users.payments.status),
+        oxa_response = COALESCE(EXCLUDED.oxa_response, users.payments.oxa_response),
+        updated_at = NOW()
+      RETURNING *`,
       [
         track_id,
         data.address ?? null,
@@ -39,6 +49,7 @@ const upsertPayin = async (track_id, data) => {
         data.oxa_response || data,
       ]
     );
+
     return res.rows[0];
   } finally {
     client.release();
@@ -46,7 +57,8 @@ const upsertPayin = async (track_id, data) => {
 };
 
 /**
- * 1️⃣ CREATE PAYIN (User copies details → Pays manually)
+ * 1️⃣ CREATE PAYIN
+ * User copies payment details → Pays manually
  */
 export const createPayin = async (depositData) => {
   try {
@@ -56,33 +68,59 @@ export const createPayin = async (depositData) => {
       network,
       order_id,
     } = depositData;
+
     const truncatedAmount = roundToTwoDecimals(amount);
-    // REQUIRED fields from new OxaPay docs
-    const payload = {
-      amount: truncatedAmount.toString(),
-      to_currency,
-      network, // 🔥 REQUIRED
-      order_id,
-      type: "static",
-    };
-    if (process.env.NODE_ENV === 'development') {
-      console.log("OxaPay request initiated");
+
+    let payload;
+
+    // USDT: Existing working implementation
+    if (to_currency?.toUpperCase() === "USDT") {
+      payload = {
+        amount: truncatedAmount.toString(),
+        to_currency: "USDT",
+        network,
+        order_id,
+        type: "static",
+      };
     }
+
+    // ETH, USDC and other currencies:
+    // Auto Convert disabled, so don't send to_currency, amount or type.
+    else {
+      payload = {
+        amount: truncatedAmount.toString(),
+        currency:to_currency,
+        network,
+        order_id,
+        type: "static"
+      };
+    }
+
+    if (process.env.NODE_ENV === "development") {
+      console.log("OxaPay request initiated", payload);
+    }
+
     const headers = {
       "Content-Type": "application/json",
       merchant_api_key: OXAPAY_API_KEY,
     };
 
     const url = `${OXAPAY_API_BASE}/static-address`;
+
     const apiResp = await axios.post(url, payload, { headers });
+
     const data = apiResp.data?.data;
 
-    if (process.env.NODE_ENV === 'development') {
-      console.log("OxaPay request completed");
+    if (!data?.track_id) {
+      throw new Error("Invalid OxaPay response: track_id missing");
     }
 
-    // 🔥 DB Store
-    await upsertPayin(data?.track_id, {
+    if (process.env.NODE_ENV === "development") {
+      console.log("OxaPay request completed", data);
+    }
+
+    // DB Store
+    await upsertPayin(data.track_id, {
       address: data.address,
       network: data.network,
       amount: truncatedAmount,
@@ -91,12 +129,27 @@ export const createPayin = async (depositData) => {
       oxa_response: data,
     });
 
-    return { success: true, data };
+    return {
+      success: true,
+      data,
+    };
+
   } catch (err) {
-    if (process.env.NODE_ENV === 'development') {
-      console.error("Payin Create Error");
+    if (process.env.NODE_ENV === "development") {
+      console.error(
+        "Payin Create Error",
+        JSON.stringify(
+          err.response?.data || err.message,
+          null,
+          2
+        )
+      );
     }
-    return { success: false, error: 'Payment processing failed' };
+
+    return {
+      success: false,
+      error: "Payment processing failed",
+    };
   }
 };
 
@@ -148,12 +201,12 @@ export const checkPayinStatus = async (req, res) => {
   const track_id = req.params.track_id;
 
   try {
-    // 1️⃣ Check local DB first (Stateless check)
-    // Use pool.query directly to avoid holding a client connection
+    // 1️⃣ Check local DB first
     const payinRes = await pool.query(
       `SELECT * FROM users.payments WHERE track_id=$1`,
       [track_id]
     );
+
     const getUserId = await pool.query(
       `SELECT * FROM users.deposits WHERE track_id=$1`,
       [track_id]
@@ -162,14 +215,21 @@ export const checkPayinStatus = async (req, res) => {
     if (getUserId.rows.length === 0) {
       return res
         .status(404)
-        .json({ success: false, message: "Deposit record not found" });
+        .json({
+          success: false,
+          message: "Deposit record not found",
+        });
     }
+
     const UserId = getUserId.rows[0].userId;
 
     if (payinRes.rows.length === 0) {
       return res
         .status(404)
-        .json({ success: false, message: "Payin not found" });
+        .json({
+          success: false,
+          message: "Payin not found",
+        });
     }
 
     const record = payinRes.rows[0];
@@ -180,73 +240,84 @@ export const checkPayinStatus = async (req, res) => {
         success: true,
         status: "paid",
         data: record.oxa_response,
+        amount: record.amount,
       });
     }
 
-    // 2️⃣ Fetch live status from OxaPay (External Call - No DB Connection Held)
+    // 2️⃣ Fetch live status from OxaPay
     let oxRes;
+
     try {
-      oxRes = await axios.get(`${OXAPAY_API_BASE}/${track_id}`, {
-        headers: {
-          "Content-Type": "application/json",
-          merchant_api_key: OXAPAY_API_KEY,
-        },
-      });
+      oxRes = await axios.get(
+        `${OXAPAY_API_BASE}/${track_id}`,
+        {
+          headers: {
+            "Content-Type": "application/json",
+            merchant_api_key: OXAPAY_API_KEY,
+          },
+        }
+      );
     } catch (apiErr) {
       console.error("❌ OxaPay API Error:", apiErr.message);
-      // Return a proper error response instead of crashing or hanging
+
       return res.status(502).json({
         success: false,
         message: "Payment provider unavailable, please try again later",
-        error: apiErr.message
+        error: apiErr.message,
       });
     }
 
     const oxapay = oxRes.data?.data;
+
     if (!oxapay) {
       return res.status(502).json({
         success: false,
-        message: "Invalid response from payment provider"
+        message: "Invalid response from payment provider",
       });
     }
 
     // 3️⃣ Resolve final status
     let finalStatus = oxapay.status;
     let finalAmount;
-    const confirmedTx = oxapay.txs?.find((tx) => tx.status === "confirmed");
+
+    const confirmedTx = oxapay.txs?.find(
+      (tx) => tx.status === "confirmed"
+    );
+
     if (confirmedTx) {
       finalStatus = "paid";
       finalAmount = addReverseFee(oxapay.txs?.[0]?.amount);
     }
 
-    // 4️⃣ Update payments table (Log the status update)
-    // upsertPayin handles its own short-lived connection
+    // 4️⃣ Update payments table
     await upsertPayin(track_id, {
       status: finalStatus,
       oxa_response: oxapay,
     });
 
-    // 5️⃣ If paid → Credit wallet (Requires Transaction & Locking)
+    // 5️⃣ If paid → Credit wallet
     if (finalStatus === "paid") {
       const client = await pool.connect();
+
       try {
         await client.query("BEGIN");
 
         const depositUpdateResult = await client.query(
           `
           UPDATE users.deposits
-          SET status = 'success',
+          SET status = 'paid',
               amount = $2
           WHERE track_id = $1
-            AND status != 'success'
+            AND status != 'paid'
           RETURNING *;
           `,
           [track_id, finalAmount]
         );
 
-        // If 0 rows updated → deposit already activated earlier
+        // If 0 rows updated → already activated
         if (depositUpdateResult.rowCount === 0) {
           await client.query("COMMIT");
+
           return res.json({
             success: true,
             status: "paid",
@@ -255,7 +326,7 @@ export const checkPayinStatus = async (req, res) => {
           });
         }
 
-        // ONLY if we successfully updated the deposit status do we credit the wallet
+        // Credit wallet
         await client.query(
           `
           UPDATE users.wallets
@@ -267,21 +338,34 @@ export const checkPayinStatus = async (req, res) => {
         );
 
         const userCheck = await client.query(
-          `SELECT "isDeposited" FROM users.userDetails WHERE "userId" = $1`,
+          `
+          SELECT "isDeposited"
+          FROM users.userDetails
+          WHERE "userId" = $1
+          `,
           [UserId]
         );
 
-        if (userCheck.rows.length && !userCheck.rows[0].isDeposited) {
+        if (
+          userCheck.rows.length &&
+          !userCheck.rows[0].isDeposited
+        ) {
           await client.query(
-            `UPDATE users.userDetails SET "isDeposited" = true WHERE "userId" = $1`,
+            `
+            UPDATE users.userDetails
+            SET "isDeposited" = true
+            WHERE "userId" = $1
+            `,
             [UserId]
           );
         }
 
         await client.query("COMMIT");
+
       } catch (txErr) {
         await client.query("ROLLBACK");
         throw txErr;
+
       } finally {
         client.release();
       }
@@ -291,10 +375,12 @@ export const checkPayinStatus = async (req, res) => {
       success: true,
       status: finalStatus,
       data: oxapay,
+      amount: finalAmount,
     });
 
   } catch (err) {
     console.error("❌ Payin Status Error:", err.message);
+
     return res.status(500).json({
       success: false,
       statusCode: 500,
