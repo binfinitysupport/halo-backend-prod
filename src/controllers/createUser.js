@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { pool } from '../db.js';
 import { generateReferralCode } from '../helpers/generateReferralCode.js';
 import { isValidEmail, isValidPasscode } from '../helpers/validations.js';
-import { userQueries } from '../helpers/queries.js';
+import { userQueries,avengersQueries } from '../helpers/queries.js';
 
 export const registerUser = async (req, res) => {
   const {
@@ -229,5 +229,36 @@ export const registerUser = async (req, res) => {
 
   } finally {
     client.release();
+  }
+};
+
+export const getMasterDataForHome = async (req, res) => {
+  try {
+    const result = await pool.query(
+      avengersQueries.getMasterDataForHome
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        statusCode: 404,
+        message: "Master data not found",
+        data: null,
+      });
+    }
+
+    return res.status(200).json({
+      statusCode: 200,
+      message: "Master data fetched successfully",
+      data: result.rows[0],
+    });
+
+  } catch (error) {
+    console.error("Get Master Data For Home Error:", error);
+
+    return res.status(500).json({
+      statusCode: 500,
+      message: "Internal Server Error",
+      data: null,
+    });
   }
 };

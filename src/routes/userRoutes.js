@@ -1,5 +1,5 @@
 import express from "express";
-import { registerUser } from "../controllers/createUser.js";
+import { registerUser,getMasterDataForHome } from "../controllers/createUser.js";
 import { loginUser } from "../controllers/loginUser.js";
 import { forgotPassword } from "../controllers/forgotPassword.js";
 import { checkMaintenance } from "../controllers/maintenanceCheck.js";
@@ -37,6 +37,7 @@ const router = express.Router();
 router.use(generalLimiter);
 
 // ── PUBLIC ROUTES ──
+router.get("/getSupportLink", getMasterDataForHome);
 router.post("/create-account", checkMaintenance, registerUser);
 router.post("/login", checkMaintenance, loginLimiter, checkActiveUser, loginUser);
 router.post("/forgot-password", checkMaintenance, otpLimiter, forgotPassword);

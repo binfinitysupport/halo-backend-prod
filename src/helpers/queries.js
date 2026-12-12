@@ -567,10 +567,7 @@ getKycData: `
       "telegramLinkOne",
       "telegramLinkTwo",
       "telegramLinkThree",
-      "telegramLinkFour",
-      "gameLink",
-      "homeText1",
-      "homeText2"
+      "telegramLinkFour"
     FROM admin.master
     LIMIT 1;
   `,
