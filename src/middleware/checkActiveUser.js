@@ -2,9 +2,14 @@
 import { pool } from '../db.js';
 import { userQueries } from '../helpers/queries.js';
 
+// Admin email — same environment variable used in login API
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '')
+  .trim()
+  .toLowerCase();
+
 export const checkActiveUser = async (req, res, next) => {
   try {
-    const isLoginRoute = req.path === '/login';
+    const isLoginRoute = req.body.isLogin;
 
     let userResult;
 
@@ -32,6 +37,13 @@ export const checkActiveUser = async (req, res, next) => {
           message: 'Invalid request',
           data: null
         });
+      }
+
+      // ADMIN LOGIN: Skip database user lookup
+      // Login controller will validate admin password from ENV
+      if (normalizedEmail && ADMIN_EMAIL &&
+          normalizedEmail === ADMIN_EMAIL) {
+        return next();
       }
 
       // Email login
@@ -96,7 +108,9 @@ export const checkActiveUser = async (req, res, next) => {
     if (!userResult || userResult.rows.length === 0) {
       return res.status(400).json({
         statusCode: 400,
-        message: isLoginRoute ? "Invalid credentials" : "User not found",
+        message: isLoginRoute
+          ? "Invalid credentials"
+          : "User not found",
         data: null
       });
     }
@@ -112,7 +126,7 @@ export const checkActiveUser = async (req, res, next) => {
       });
     }
 
-    // User is active — continue to next middleware/controller
+    // User is active — continue
     next();
 
   } catch (error) {

@@ -127,7 +127,7 @@ export const activateGame = async (req, res) => {
       Number(wallet.adminWallet || 0);
 
     const availableBalance = roundToTwoDecimals(
-      totalBalance - frozenAmount
+      totalBalance
     );
 
     // 5. Check sufficient balance
