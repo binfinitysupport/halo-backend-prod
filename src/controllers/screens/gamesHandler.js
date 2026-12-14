@@ -13,11 +13,15 @@ export const gamesHandler = async (userId) => {
 
     // 1. Fetch wallet details
     const walletRes = await pool.query(
-      `SELECT 
+      `SELECT
         "userLevel",
         "deposits",
         "freeTrailCount",
-        "adminWallet"
+        "adminWallet",
+        "isLevel1Purchased",
+        "isLevel2Purchased",
+        "isLevel3Purchased",
+        "isLevel4Purchased"
        FROM users.wallets
        WHERE "userId" = $1`,
       [userId]
@@ -35,16 +39,36 @@ export const gamesHandler = async (userId) => {
 
     // 2. Calculate total amount
     const deposits =
-      Number(wallet.deposits || 0) + Number(wallet.adminWallet || 0);
+      Number(wallet.deposits || 0) +
+      Number(wallet.adminWallet || 0);
 
-    // 3. Current level from database (no automatic upgrade)
+    // 3. Current level from database
     const dbLevel = wallet.userLevel || null;
 
     // 4. Free trial status
     const freeTrailCount = Number(wallet.freeTrailCount || 0);
     const isFreeTrialAvailable = freeTrailCount < 1;
 
-    // 5. Fetch direct invites
+    // 5. Identify activated levels
+    const activatedLevels = [];
+
+    if (wallet.isLevel1Purchased) {
+      activatedLevels.push("Level1");
+    }
+
+    if (wallet.isLevel2Purchased) {
+      activatedLevels.push("Level2");
+    }
+
+    if (wallet.isLevel3Purchased) {
+      activatedLevels.push("Level3");
+    }
+
+    if (wallet.isLevel4Purchased) {
+      activatedLevels.push("Level4");
+    }
+
+    // 6. Fetch direct invites
     const genRes = await pool.query(
       `SELECT "firstGen"
        FROM users.userDetails
@@ -55,13 +79,14 @@ export const gamesHandler = async (userId) => {
     const firstGen = genRes.rows[0]?.firstGen || [];
     const directInvitesCount = firstGen.length;
 
-    // 6. Final response
+    // 7. Final response
     return {
       statusCode: 200,
       message: "success",
       data: {
         isFreeTrialAvailable,
         currectLevel: dbLevel,
+        activatedLevels,
         invites: directInvitesCount,
         amount: String(deposits),
       },

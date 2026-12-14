@@ -14,14 +14,23 @@ export const purchaseNow = async (req, res) => {
     });
   }
 
+  const client = await pool.connect();
+
   try {
-    // 1. Check if wallet exists
-    const walletResult = await pool.query(
-      `SELECT * FROM users.wallets WHERE "userId" = $1`,
+    await client.query("BEGIN");
+
+    // 1. Check wallet and lock the row
+    const walletResult = await client.query(
+      `SELECT *
+       FROM users.wallets
+       WHERE "userId" = $1
+       FOR UPDATE`,
       [userId]
     );
 
     if (walletResult.rows.length === 0) {
+      await client.query("ROLLBACK");
+
       return res.status(404).json({
         statusCode: 404,
         message: "Wallet not found for this user.",
@@ -35,23 +44,21 @@ export const purchaseNow = async (req, res) => {
       Number(wallet.deposits || 0) +
       Number(wallet.adminWallet || 0);
 
-    const userLevel = wallet.userLevel || null;
-    const isFreeMoney = wallet.isFreeMoney || false;
-
-    const freeTrailCount = Number(wallet.freeTrailCount || 0);
-    const isFreeTrailSubcraibed = freeTrailCount >= 1;
-
-    const freeTrailActivationTime = wallet.freeTrailActivationTime
-      ? Number(wallet.freeTrailActivationTime)
-      : null;
-
     const nowTimestamp = Date.now();
 
-    // 2. Handle Free Trial
+    // 2. Handle Free Trial (Existing Logic)
     if (Level === "free") {
+      const freeTrailCount = Number(wallet.freeTrailCount || 0);
 
-      // Check if free money already claimed
+      const isFreeTrailSubcraibed = freeTrailCount >= 1;
+
+      const freeTrailActivationTime = wallet.freeTrailActivationTime
+        ? Number(wallet.freeTrailActivationTime)
+        : null;
+
       if (isFreeTrailSubcraibed) {
+        await client.query("ROLLBACK");
+
         return res.status(400).json({
           statusCode: 400,
           message: "Free money has already been claimed.",
@@ -67,6 +74,8 @@ export const purchaseNow = async (req, res) => {
         const diff = (now - last) / (1000 * 60 * 60);
 
         if (diff < 24) {
+          await client.query("ROLLBACK");
+
           return res.status(400).json({
             statusCode: 400,
             message: `Please wait ${(24 - diff).toFixed(1)} more hours before next activation.`,
@@ -79,25 +88,15 @@ export const purchaseNow = async (req, res) => {
       const depositBonus = roundToTwoDecimals(bonus / 2);
       const earningsBonus = roundToTwoDecimals(bonus / 2);
 
-      // Update wallet
-      await pool.query(
-        `UPDATE users.wallets
-   SET "deposits" = COALESCE("deposits", 0) + $1,
-       "earnings" = COALESCE("earnings", 0) + $2,
-       "purchaseAmount" = $3,
-       "freeTrailCount" = "freeTrailCount" + 1,
-       "freeTrailActivationTime" = $5
-   WHERE "userId" = $4`,
-        [depositBonus, earningsBonus, bonus, userId, nowTimestamp]
-      );
-
       // Fetch user email
-      const userResult = await pool.query(
+      const userResult = await client.query(
         userQueries.getUserById,
         [userId]
       );
 
       if (userResult.rows.length === 0) {
+        await client.query("ROLLBACK");
+
         return res.status(404).json({
           statusCode: 404,
           message: "User details not found.",
@@ -107,10 +106,23 @@ export const purchaseNow = async (req, res) => {
 
       const userEmail = userResult.rows[0].email;
 
-      // Insert reward record
-      await pool.query(
+      // Update wallet
+      await client.query(
+        `UPDATE users.wallets
+         SET "deposits" = COALESCE("deposits", 0) + $1,
+             "earnings" = COALESCE("earnings", 0) + $2,
+             "purchaseAmount" = $3,
+             "freeTrailCount" = COALESCE("freeTrailCount", 0) + 1,
+             "freeTrailActivationTime" = $5
+         WHERE "userId" = $4`,
+        [depositBonus, earningsBonus, bonus, userId, nowTimestamp]
+      );
+
+      // Insert welcome bonus reward
+      await client.query(
         `INSERT INTO users.rewards
-         ("receiverUserId", "receiverEmail", "senderUserId", "commission", "senderEmail", "discription", "userLevel")
+         ("receiverUserId", "receiverEmail", "senderUserId",
+          "commission", "senderEmail", "discription", "userLevel")
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [
           userId,
@@ -122,6 +134,8 @@ export const purchaseNow = async (req, res) => {
           "free",
         ]
       );
+
+      await client.query("COMMIT");
 
       return res.status(200).json({
         statusCode: 200,
@@ -144,8 +158,9 @@ export const purchaseNow = async (req, res) => {
 
     const range = levelRanges[Level];
 
-    // Validate requested level
     if (!range) {
+      await client.query("ROLLBACK");
+
       return res.status(400).json({
         statusCode: 400,
         message: "Invalid level provided.",
@@ -153,41 +168,30 @@ export const purchaseNow = async (req, res) => {
       });
     }
 
-    // 4. Validate sequential level purchase
+    // 4. Check whether requested level is already purchased
+    const purchasedColumns = {
+      Level1: "isLevel1Purchased",
+      Level2: "isLevel2Purchased",
+      Level3: "isLevel3Purchased",
+      Level4: "isLevel4Purchased",
+    };
 
-    const levelOrder = [
-      "Level1",
-      "Level2",
-      "Level3",
-      "Level4",
-    ];
+    const purchasedColumn = purchasedColumns[Level];
 
-    const currentLevelIndex =
-      !userLevel || userLevel === "free"
-        ? -1
-        : levelOrder.indexOf(userLevel);
+    if (wallet[purchasedColumn] === true) {
+      await client.query("ROLLBACK");
 
-    const requestedLevelIndex = levelOrder.indexOf(Level);
-
-    if (currentLevelIndex === -1 && userLevel && userLevel !== "free") {
       return res.status(400).json({
         statusCode: 400,
-        message: "Invalid existing user level.",
-        data: null,
+        message: `${Level} has already been purchased.`,
+        data: {
+          userId,
+          Level,
+        },
       });
     }
 
-    if (requestedLevelIndex !== currentLevelIndex + 1) {
-      return res.status(400).json({
-        statusCode: 400,
-        message: userLevel && userLevel !== "free"
-          ? `Please purchase ${levelOrder[currentLevelIndex + 1]} first.`
-          : "Please purchase Level1 first.",
-        data: null,
-      });
-    }
-
-    // 5. Calculate frozen amount based on existing userLevel
+    // 5. Calculate cumulative frozen amount
     const frozenAmounts = {
       Level1: 70,
       Level2: 230,
@@ -195,24 +199,27 @@ export const purchaseNow = async (req, res) => {
       Level4: 1100,
     };
 
-    const frozenAmount =
-  userLevel && userLevel !== "free"
-    ? Number(frozenAmounts[userLevel] || 0)
-    : 0;
+    const totalFrozen =
+      (wallet.isLevel1Purchased ? frozenAmounts.Level1 : 0) +
+      (wallet.isLevel2Purchased ? frozenAmounts.Level2 : 0) +
+      (wallet.isLevel3Purchased ? frozenAmounts.Level3 : 0) +
+      (wallet.isLevel4Purchased ? frozenAmounts.Level4 : 0);
 
     // 6. Calculate available balance
     const availableBalance = roundToTwoDecimals(
-      deposits - frozenAmount
+      deposits - totalFrozen
     );
 
-    // 7. Check sufficient available balance
+    // 7. Check sufficient balance
     if (availableBalance < range.max) {
+      await client.query("ROLLBACK");
+
       return res.status(400).json({
         statusCode: 400,
         message: "Insufficient balance!",
         data: {
-          totalBalance: deposits,
-          frozenAmount,
+          totalBalance: roundToTwoDecimals(deposits),
+          frozenAmount: roundToTwoDecimals(totalFrozen),
           availableBalance,
           requiredAmount: range.max,
           shortfall: roundToTwoDecimals(
@@ -222,13 +229,14 @@ export const purchaseNow = async (req, res) => {
       });
     }
 
-    // 8. Calculate purchase amount
+    // 8. Purchase amount
     const purchaseAmount = roundToTwoDecimals(range.max);
 
-    // 9. Update wallet for level purchase
-    await pool.query(
+    // 9. Update purchased-level flag and latest userLevel
+    await client.query(
       `UPDATE users.wallets
-       SET "userLevel" = $1,
+       SET "${purchasedColumn}" = TRUE,
+           "userLevel" = $1,
            "purchaseAmount" = $2,
            "lastActivatedAt" = NULL,
            "levelPurchasedAt" = $4
@@ -236,7 +244,18 @@ export const purchaseNow = async (req, res) => {
       [Level, purchaseAmount, userId, nowTimestamp]
     );
 
-    // 10. Success response
+    // 10. Calculate updated frozen and available balances
+    const updatedFrozen = roundToTwoDecimals(
+      totalFrozen + purchaseAmount
+    );
+
+    const updatedAvailable = roundToTwoDecimals(
+      deposits - updatedFrozen
+    );
+
+    await client.query("COMMIT");
+
+    // 11. Success response
     return res.status(200).json({
       statusCode: 200,
       message: `${Level} purchased successfully!`,
@@ -244,10 +263,15 @@ export const purchaseNow = async (req, res) => {
         userId,
         Level,
         purchaseAmount,
+        totalBalance: roundToTwoDecimals(deposits),
+        totalFrozen: updatedFrozen,
+        availableBalance: updatedAvailable,
       },
     });
 
   } catch (error) {
+    await client.query("ROLLBACK");
+
     console.error("PurchaseNow API Error:", error);
 
     return res.status(500).json({
@@ -255,5 +279,7 @@ export const purchaseNow = async (req, res) => {
       message: "Internal Server Error",
       data: null,
     });
+  } finally {
+    client.release();
   }
 };
