@@ -43,12 +43,12 @@ export const registerUser = async (req, res) => {
   // Validate phone number
   const phoneStr = String(phone).trim();
 
-  if (!/^\d{6,15}$/.test(phoneStr)) {
-    return res.status(400).json({
-      statusCode: 400,
-      message: 'Invalid phone number.'
-    });
-  }
+  // if (!/^\d{6,15}$/.test(phoneStr)) {
+  //   return res.status(400).json({
+  //     statusCode: 400,
+  //     message: 'Invalid phone number.'
+  //   });
+  // }
 
   // Validate passcode
   const passcodeStr = String(passcode).trim();
