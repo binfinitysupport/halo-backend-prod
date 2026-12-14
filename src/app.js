@@ -5,6 +5,9 @@ import userRoutes from './routes/userRoutes.js';
 
 const app = express();
 
+// Trust proxy for rate limiting and IP detection (important for load balancers, AWS, Heroku, etc.)
+app.set('trust proxy', 1);
+
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
